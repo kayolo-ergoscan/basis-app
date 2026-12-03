@@ -225,7 +225,9 @@ of a type it does not model. Anything else is refused with its rule, before any 
   key that this wallet cannot prove", never as yours; one /v1 cannot show yet, the box or its minting box, as "cannot
   check this reserve yet", calmly, entry by entry); when it lists none, a reserve box at your key whose NFT your key
   minted, or whose minting box /v1 does not have yet (it may be yours: "cannot check yet" again; the listing, best
-  effort: boxes minted elsewhere do not count and an incomplete listing does not stop it).
+  effort: boxes minted elsewhere do not count; boxes at your key past what one call checks stop it until a later call
+  has checked them (round 9, BA-04); a listing of all keys' reserves cut short only adds a note, since anyone can
+  lengthen it).
 - A refund start can be mined only at a height ≤ its R7 (`R7 >= HEIGHT`): once the tip reaches R7 and it is in no
   block, the watcher marks it failed (`flows/track.ts` `refundStartExpired`), and it no longer blocks anything.
 - L2 maps the reserve-tree boxes, the outputs and the data inputs strictly; the registers of the payer's other inputs

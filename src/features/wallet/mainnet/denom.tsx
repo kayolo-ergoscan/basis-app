@@ -135,6 +135,12 @@ export function servedTokens(c: { tokens: readonly string[]; tokenP2s: string } 
   return RESERVE_TOKENS.filter((x) => c.tokens.includes(x.id));
 }
 
+/** The denominations whose pairs the home polls (round 9 review, item 6): ERG, and a token only while the tracker takes
+ *  it (none since 3 December 2026; none while that is unknown), so the home sends no pair reads that cannot move. */
+export function servedDenoms(c: { tokens: readonly string[]; tokenP2s: string } | null): ReadonlySet<Denomination> {
+  return new Set<Denomination>(["erg", ...servedTokens(c).map((x) => `token:${x.id}` as const)]);
+}
+
 /** The Fund and Receive hint for token reserves: only for tokens the tracker takes now, so the page never offers a
  *  reserve the tracker would not follow (and nothing while it is asked). */
 export function FundTokensHint() {

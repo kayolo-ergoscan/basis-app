@@ -36,6 +36,19 @@ const COMMON = [
   "access", "login", "changeme", "default", "satoshi", "nakamoto", "ethereum", "солнышко", "любовь", "привет",
 ];
 
+/** The common passwords that are whole words of the passphrase (one entry per time it is said): its runs of letters or
+ *  digits ("Password12345!" → "password", "12345"), and its runs of both ("trustno1", "abc123", "passw0rd"). */
+function commonWordsOf(p: string): string[] {
+  const lower = p.toLowerCase();
+  const runs = lower.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const out: string[] = [];
+  for (const run of runs) {
+    if (COMMON.includes(run)) { out.push(run); continue; }
+    for (const part of run.match(/\p{L}+|\p{N}+/gu) ?? []) if (COMMON.includes(part)) out.push(part);
+  }
+  return out;
+}
+
 /** The shortest block the whole passphrase repeats at least twice, the last time maybe cut short (its length when it
  *  repeats none): "ab12ab12ab12" → 4, "abcabcabcab" → 3. */
 function periodOf(chars: readonly string[]): number {
@@ -88,10 +101,14 @@ export function checkPassphrase(input: string): PassphraseCheck {
     issues.push("sequence");
     bits *= 0.8;
   }
-  const lower = p.toLowerCase();
-  if (COMMON.some((w) => lower.includes(w))) {
+  // a common password counts as a whole word only (round 9 review, item 7: "ergonomic" is not "ergo", "secretary" is
+  // not "secret"), and is worth what picking it from the list is worth, not what its letters would be
+  const common = commonWordsOf(p);
+  if (common.length > 0) {
     issues.push("common");
-    bits *= 0.7;
+    const perChar = Math.log2(Math.max(pool, 2));
+    const pick = Math.log2(2 * COMMON.length);
+    bits = Math.max(pick * common.length, bits - common.reduce((s, w) => s + Math.max(0, [...w].length * perChar - pick), 0));
   }
   const long = length >= MIN_PASSPHRASE_LENGTH;
   if (long && bits < MIN_PASSPHRASE_BITS) issues.push("weak");

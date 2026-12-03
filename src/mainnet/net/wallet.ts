@@ -100,8 +100,9 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const PK = /^0[23][0-9a-f]{64}$/;
 const UNSPENT_PAGE = 50;
 const UNSPENT_PAGES = 4;
-/** Every reserve of the contract (all owners, all trackers) is listed under its template: read at most this many pages
- *  (500 boxes; 3 live today). A longer listing answers complete: false, and the T1 gate then refuses (round 9, BA-04). */
+/** Every reserve of the contract (all owners, all trackers) is listed under its template (/v1 has no register filter):
+ *  read at most this many pages (500 boxes; 3 live today). A longer listing answers complete: false, which the T1 gate
+ *  shows as a warning; it does not refuse on it, since anyone can lengthen the listing (round 9 review, item 2). */
 export const RESERVE_PAGES = 10;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

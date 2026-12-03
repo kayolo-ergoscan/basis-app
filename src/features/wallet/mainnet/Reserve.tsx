@@ -176,6 +176,8 @@ export function ReserveScreen() {
   const unchecked = gate.value?.k === "unchecked" ? gate.value.rs.map((r) => r.box) : gate.value?.k === "unchecked-chain" ? gate.value.boxes : null;
   const onChainOnly = gate.value?.k === "chain";
   const incomplete = gate.value?.k === "incomplete-chain" ? gate.value.boxes : null;
+  // the chain's listing of all keys' reserves was longer than the wallet reads: a note beside the form, not a stop
+  const partial = gate.value?.k === "none" && gate.value.partial === true;
   // N9 (A1): an earlier reserve of this key in this denomination paid notes (the journal, or the tracker's refusal)
   const reopen = !!me && vault.journal.reopenBlocked(me.pub, denom);
   // the form waits for the gate's first answer (a problem shows the form too: prepare() reads it again and says why)
@@ -396,6 +398,7 @@ export function ReserveScreen() {
             </Card>
           )}
           {!gateKnown && !t1 && !combineEntry && <p className="t-small mw-dim">{t("mw.top.loading")}</p>}
+          {partial && !t1 && !combineEntry && <p className="t-small mw-dim">{t("mw.res.partial")}</p>}
           {gateKnown && !reserve && !unproven && !unchecked && !onChainOnly && !incomplete && !reopen && !t1 && !combineEntry && (
             <Gate vault={vault} state={state} unlocked why={t("mw.res.unlockWhy")}>
               <Card title={token ? t("mw.dn.createT", { sym: token.symbol }) : t("mw.res.createT")}>

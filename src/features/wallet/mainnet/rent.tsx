@@ -1,10 +1,11 @@
 // Storage rent of a reserve box (round 9; advisory BA-01.2, wider: every reserve, ERG ones too). The figures come from
 // the box itself (flows/rent.ts: its size, its creation height, its ERG); the words say what a charge would take, from
-// which block, and that any move of the box (a top-up, a redemption, a refund start) starts the 4 years again.
+// which block, and that any move of the box (a top-up, a redemption, a refund start) starts the 4 years again. They
+// lead with the ≈ 4 years, in a calm tone while those are far (round 9 review, item 3).
 import { useLang, useT } from "@/app/lang";
 import { Callout, int } from "@/ui";
 import { STORAGE_FEE_FACTOR, boxRent, type BoxRent } from "@/mainnet/flows";
-import { denomSymbol, type Denomination, type ErgoBox } from "@/mainnet/tx";
+import { RESERVE_DEFAULT_CAP_NANOERG, denomSymbol, type Denomination, type ErgoBox } from "@/mainnet/tx";
 import { useMw } from "./ctx";
 import { R, useResource } from "./data";
 import { ergText } from "./ui";
@@ -18,11 +19,18 @@ function whenText(lang: string, blocksLeft: number): string {
   return new Intl.DateTimeFormat(lang === "ru" ? "ru" : "en", { year: "numeric", month: "short" }).format(at);
 }
 
-/** The callout's tone: an alarm when the whole box is at stake within a year (or now), or any charge is due now. */
+/** The callout's tone: calm while the first charge is years away (every default reserve is below the fee, so a
+ *  louder tone there would be on every card: round 9 review, item 3); within a year a policy note, or an alarm when the
+ *  whole box is at stake; an alarm once a charge is due. */
 export function rentTone(r: Pick<BoxRent, "whole" | "due">): "alarm" | "policy" | "calm" {
-  if (r.due === "now" || (r.whole && r.due === "soon")) return "alarm";
-  return r.whole ? "policy" : "calm";
+  if (r.due === "far") return "calm";
+  if (r.due === "now" || r.whole) return "alarm";
+  return "policy";
 }
+
+/** ERG the box lacks, rounded up to 0.01 ERG for the words ("0.59 ERG", not "0.583750001 ERG"). */
+const SHORT_STEP = 10_000_000n;
+export const shortRounded = (short: bigint): bigint => ((short + SHORT_STEP - 1n) / SHORT_STEP) * SHORT_STEP;
 
 /**
  * What storage rent means for this reserve box. `fresh`: the box a transaction under review would make (its clock
@@ -40,7 +48,13 @@ export function RentNote({ box, denom, tip, fresh }: { box: Omit<ErgoBox, "boxId
     <Callout tone={rentTone(r)} title={fresh ? t("mw.rent.freshT") : t("mw.rent.T")}>
       <p>{r.whole ? t(token ? "mw.rent.wholeTok" : "mw.rent.whole", vars) : t("mw.rent.fee", vars)}</p>
       {r.due === "now" && <p><b>{t("mw.rent.now")}</b></p>}
-      {r.whole && !token && <p className="t-small">{t("mw.rent.cover", { short: ergText(r.short), fee: vars.fee })}</p>}
+      {r.whole && !token && (
+        <p className="t-small">
+          {t("mw.rent.cover", { short: ergText(shortRounded(r.short)), fee: vars.fee })}
+          {/* above the usual cap only the «I understand» switch (Reserve, TopUp) lets that much in */}
+          {box.value + r.short > RESERVE_DEFAULT_CAP_NANOERG && <> {t("mw.rent.coverCap", { cap: ergText(RESERVE_DEFAULT_CAP_NANOERG), switch: t("mw.res.bigT") })}</>}
+        </p>
+      )}
       <p className="t-small mw-dim">{t("mw.rent.clock")}</p>
     </Callout>
   );

@@ -8,7 +8,10 @@ import { p2pkBox, reserveBox } from "@/mainnet/tx/testkit";
 import { TOKEN_RESERVE_TREE_HEX } from "@/mainnet/tx";
 import { MINTED_CHECK_MAX, forgetMinters, mintedAmong, minterOf, reserveRootOf, retireReserveOf, spentElsewhere, t1GateOf, trackedGateOf, trackedRefs } from "./data";
 import { trackedAs, trustedNft } from "@/mainnet/flows";
-import { ISSUER_A, R3_RESERVE_IN, T1 } from "@/mainnet/tx/fixtures/chain";
+import { ISSUER_A, R3_RESERVE_IN, T1, TEXT } from "@/mainnet/tx/fixtures/chain";
+import { RESERVE_PAGES, createWalletNet } from "@/mainnet/net";
+import { createServerClock } from "@/chain/ours/clock";
+import type { RawAnswer } from "@/chain/ours/raw";
 import { STUCK_COMPLETION_MS, canCancel, stuckCompletion } from "./send";
 
 const id = (i: number) => i.toString(16).padStart(64, "0");
@@ -323,7 +326,7 @@ describe("the tracker's reserves as reserve NFTs (review 2: the tracker names bo
     expect(await mintedAmong(hidden, OWNER, all)).toEqual({ ok: true, value: { k: "mine" } });
   });
 
-  it("T1 creation (round 9, BA-04): a listing the wallet did not read to its end, or boxes it did not check, never clear the gate", async () => {
+  it("T1 creation (round 9, BA-04): boxes at the key it did not check never clear the gate; a listing cut short only warns", async () => {
     const at = (b: typeof real) => ({ box: b, height: 1 });
     const world = (boxes: { box: typeof real; height: number }[], complete: boolean, box = reader(minted)) => ({
       reservesOf: async () => ({ ok: true as const, value: [] }),
@@ -331,13 +334,44 @@ describe("the tracker's reserves as reserve NFTs (review 2: the tracker names bo
       box,
     }) as unknown as Parameters<typeof t1GateOf>[2];
     expect(await t1GateOf(OWNER, undefined, world([at(planted)], true))).toEqual({ ok: true, value: { k: "none" } });
-    expect(await t1GateOf(OWNER, undefined, world([at(planted)], false))).toEqual({ ok: true, value: { k: "incomplete-chain", boxes: [] } });
+    // the template-wide listing was longer than the wallet reads (anyone can lengthen it): a warning, not a stop
+    // (round 9 review, item 2); every box at the key in what was read was checked
+    expect(await t1GateOf(OWNER, undefined, world([at(planted)], false))).toEqual({ ok: true, value: { k: "none", partial: true } });
+    expect(await t1GateOf(OWNER, undefined, world([], false))).toEqual({ ok: true, value: { k: "none", partial: true } });
     // an own reserve found in what was read still says so
     expect(await t1GateOf(OWNER, undefined, world([at(planted), at(real)], false))).toEqual({ ok: true, value: { k: "chain" } });
     forgetMinters();
     const mints = Array.from({ length: MINTED_CHECK_MAX + 2 }, (_, i) => p2pkBox(ATTACKER, 1_000_000n, { transactionId: "c5".repeat(32), index: i }));
     const flood = mints.map((m) => at(reserveBox(OWNER, 1_000_000_000n, { nft: m.boxId })));
     expect(await t1GateOf(OWNER, undefined, world(flood, true, reader(Object.fromEntries(mints.map((m) => [m.boxId, m])))))).toEqual({ ok: true, value: { k: "incomplete-chain", boxes: flood.slice(MINTED_CHECK_MAX).map((b) => b.box.boxId) } });
+    // the key's own part not checked to its end stops a T1 whether the listing was complete or not
+    forgetMinters();
+    expect(await t1GateOf(OWNER, undefined, world(flood, false, reader(Object.fromEntries(mints.map((m) => [m.boxId, m])))))).toMatchObject({ ok: true, value: { k: "incomplete-chain" } });
+  });
+
+  it("T1 creation (round 9 review, item 2): 501 foreign boxes under the template, the key's own part complete: not blocked", async () => {
+    // the real /v1 reader over pages of another key's reserve (ISSUER_A's), 50 a page, always «hasMore»: more than
+    // RESERVE_PAGES × 50 = 500 boxes; none at OWNER's key, so its own part is complete while the listing is not
+    const foreign = TEXT.r3ReserveIn.replace(/"spentTransactionId":"[0-9a-f]{64}"/, `"spentTransactionId":null`);
+    const page = `{"items":[${Array.from({ length: 50 }, () => foreign).join(",")}],"total":501,"offset":0,"limit":50,"hasMore":true,"nextCursor":null,"source":"indexer"}`;
+    const routes: string[] = [];
+    const raw = async (route: string): Promise<RawAnswer> => {
+      routes.push(route);
+      return route.startsWith("/boxes/unspent/byErgoTreeTemplateHash/") ? { ok: true, status: 200, text: page, retryAfterMs: null, sentAt: 0, receivedAt: 1 } : { ok: true, status: 404, text: "{}", retryAfterMs: null, sentAt: 0, receivedAt: 1 };
+    };
+    const v1 = createWalletNet({ tracker: { raw, clock: createServerClock() }, v1: { raw } });
+    const listing = await v1.reservesOnChain(OWNER);
+    expect(listing).toEqual({ ok: true, value: { boxes: [], complete: false } });
+    expect(routes).toHaveLength(RESERVE_PAGES);
+    expect(OWNER).not.toBe(ISSUER_A);
+    const gate = await t1GateOf(OWNER, undefined, { reservesOf: async () => ({ ok: true as const, value: [] }), reservesOnChain: v1.reservesOnChain, box: v1.box });
+    expect(gate).toEqual({ ok: true, value: { k: "none", partial: true } });
+    // the screen's rule (Reserve.tsx prepare): only "none" lets a T1 on, and a partial "none" is one
+    expect(gate.ok && gate.value.k).toBe("none");
+    // the same listing read for the key that owns those boxes: they are its boxes, and the gate goes on to check them
+    const own = await v1.reservesOnChain(ISSUER_A);
+    expect(own.ok && own.value.complete).toBe(false);
+    expect(own.ok && own.value.boxes[0].box.boxId).toBe(R3_RESERVE_IN.boxId);
   });
 
   it("round 9 (A3): a tracked reserve is genuine only when its first box started as a reserve must; the wallet reads that box itself", async () => {

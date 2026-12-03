@@ -366,7 +366,7 @@ function ImportSeed() {
   const problemText = problem
     ? problem.reason === "word" ? t("mw.start.seed.word", { n: problem.at }) : problem.reason === "count" ? t("mw.start.seed.count", { n: problem.count }) : t(`mw.start.seed.${problem.reason}`)
     : undefined;
-  const expectErr = match?.k === "bad" ? (match.reason === "notP2pk" ? t("mw.start.seedExpectNotP2pk") : t(`mw.pay.to.${match.reason}`)) : undefined;
+  const expectErr = match?.k === "bad" ? (match.reason === "notP2pk" ? t("mw.start.seedExpectNotP2pk") : match.reason === "point" ? t("mw.start.seedExpectPoint") : t(`mw.pay.to.${match.reason}`)) : undefined;
   const toggle = (on: boolean, set: (v: boolean) => void) => (
     <button type="button" className="key sm quiet" aria-pressed={on} onClick={() => set(!on)}>{on ? t("mw.set.hexHide") : t("mw.start.hexShow")}</button>
   );

@@ -21,7 +21,7 @@ import { REFUND_PERIOD_BLOCKS, RESERVE_TOKENS, denomOfToken, parseStoredNote, ty
 import { useMw } from "./ctx";
 import { R, inFlightOf, net, useResource, useUnspent, useWatchList } from "./data";
 import { Erg, ProblemText, ReserveTag, ergText } from "./ui";
-import { Amt, UNKNOWN_DENOM, amtText, denomQuery, entryDenom } from "./denom";
+import { Amt, UNKNOWN_DENOM, amtText, denomQuery, entryDenom, servedDenoms } from "./denom";
 import { amountOf, newestNotes } from "./Activity";
 
 /** How long a refund runs once started: the contract's period, in days (43 200 blocks ≈ 60 days). */
@@ -111,7 +111,7 @@ const Dot = ({ icon }: { icon: string }) => <span className="mw-hrow-dot"><Icon 
 /** A watched payer in every denomination they are watched in (round 9, BA-02: a token note shows on the home too, and
  *  its row leads to Redeem in that token). Like Receive, a denomination with no note and no receipt is left out when
  *  there are several; when that is all of them, one line says so. */
-function OwedIssuer({ w, me, polled, onFigure, onRedeemable }: { w: WatchedIssuer; me: string; polled: boolean; onFigure: (pk: string, v: bigint | null) => void; onRedeemable: (pk: string, d: Denomination, can: boolean) => void }) {
+function OwedIssuer({ w, me, polled, served, onFigure, onRedeemable }: { w: WatchedIssuer; me: string; polled: boolean; served: ReadonlySet<Denomination>; onFigure: (pk: string, v: bigint | null) => void; onRedeemable: (pk: string, d: Denomination, can: boolean) => void }) {
   const t = useT();
   const ds = watchedDenoms(w);
   const [quiet, setQuiet] = useState<ReadonlySet<Denomination>>(() => new Set());
@@ -119,7 +119,9 @@ function OwedIssuer({ w, me, polled, onFigure, onRedeemable }: { w: WatchedIssue
   const allQuiet = ds.length > 1 && ds.every((d) => quiet.has(d));
   return (
     <>
-      {ds.map((d) => <OwedRow key={d} w={w} me={me} denom={d} polled={polled} titled={ds.length > 1} onFigure={onFigure} onRedeemable={onRedeemable} onQuiet={onQuiet} />)}
+      {/* a token pair is read only while the tracker takes that token (round 9 review, item 6): otherwise it is left
+          out, or, with a receipt, shown as not read here */}
+      {ds.map((d) => <OwedRow key={d} w={w} me={me} denom={d} polled={polled && served.has(d)} titled={ds.length > 1} onFigure={onFigure} onRedeemable={onRedeemable} onQuiet={onQuiet} />)}
       {allQuiet && <HRow mark={<KeySeal pk={w.pk} size="sm" />} title={w.name ?? <span className="mono">{short(w.pk, 6, 4)}</span>} sub={t("mw.home.in.none")} value="—" />}
     </>
   );
@@ -168,12 +170,14 @@ function OwedRow({ w, me, denom, polled, titled, onFigure, onRedeemable, onQuiet
 /** One receiver of this key's notes (round 9, BA-06.6): what is still owed on the newest note, its total less what the
  *  pair has redeemed (the tracker's pair, checked over this key's own signature), not the signed total; while that is
  *  not read (or past the polled rows), the signed total, said as such. */
-function OweRow({ e, me, polled }: { e: JournalEntry; me: string; polled: boolean }) {
+function OweRow({ e, me, polled, served }: { e: JournalEntry; me: string; polled: boolean; served: ReadonlySet<Denomination> }) {
   const t = useT();
   const to = String(e.meta.to ?? "");
   const d = entryDenom(e);
   const denom: Denomination | null = d === UNKNOWN_DENOM ? null : d;
-  const pair = useResource(polled && denom ? R.pair(me, to, denom) : null, { everyMs: 120_000, enabled: polled });
+  // a token pair only while the tracker takes that token (round 9 review, item 6); otherwise the signed total
+  const read = polled && denom !== null && served.has(denom);
+  const pair = useResource(read && denom ? R.pair(me, to, denom) : null, { everyMs: 120_000, enabled: read });
   let v: NoteView | null = null;
   if (pair.value && denom) {
     try {
@@ -215,6 +219,9 @@ export function HomeScreen() {
   // token reserves get their card only when the tracker lists one for this key or this browser made one (no reads
   // for a key that has none: the listing is the one the ERG card's gate reads anyway)
   const listed = useResource(me ? R.reservesOf(me.pub) : null, { everyMs: 120_000 });
+  // the tokens the tracker takes now: only their pairs are polled below (round 9 review, item 6)
+  const collateral = useResource(R.collateral(), { everyMs: 300_000 });
+  const served = useMemo(() => servedDenoms(collateral.value), [collateral.value]);
   const [watch] = useWatchList(me?.pub ?? null);
   const usable = useMemo(() => (me && un.value ? spendable(un.value.boxes, inFlightOf(entries, me.pub)) : []), [me, un.value, entries]);
   const bal = un.value ? balanceOf(un.value.boxes, usable) : null;
@@ -317,14 +324,14 @@ export function HomeScreen() {
             </div>
           ) : (
             <>
-              <ul className="mw-hrows">{shownOwed.map((w, i) => <OwedIssuer key={w.pk} w={w} me={me!.pub} polled={i < WATCH_POLLED} onFigure={onFigure} onRedeemable={onRedeemable} />)}</ul>
+              <ul className="mw-hrows">{shownOwed.map((w, i) => <OwedIssuer key={w.pk} w={w} me={me!.pub} polled={i < WATCH_POLLED} served={served} onFigure={onFigure} onRedeemable={onRedeemable} />)}</ul>
               <Key size="sm" variant="quiet" to="/wallet/mainnet/receive">{watch.length > shownOwed.length ? t("mw.home.owedMore", { n: watch.length - shownOwed.length }) : `${t("mw.recv.mineT")} →`}</Key>
             </>
           )}
         </Card>
         <Card title={t("mw.home.q.owe")} className="mw-debts">
           <ul className="mw-hrows">
-            {owing.map((e, i) => <OweRow key={e.id} e={e} me={me!.pub} polled={i < WATCH_POLLED} />)}
+            {owing.map((e, i) => <OweRow key={e.id} e={e} me={me!.pub} polled={i < WATCH_POLLED} served={served} />)}
             {reserve ? (
               <HRow mark={<Dot icon="coin" />} title={t("mw.home.resRow", { amount: ergText(reserve.collateral) })}
                 sub={life?.kind === "refund"

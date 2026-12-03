@@ -171,6 +171,16 @@ export function RedeemScreen() {
    * again once (twice at most): too far from the tracker's clock → from the clock its answer names (the refused claim
    * taken back); not after this receiver's previous request → after that one.
    */
+  /** The reserve's first box, checked by the wallet itself (round 9, A3): a reserve that did not start with the empty
+   *  tree (or started with its refund clock running) is not redeemed from. Stops the flow (true) unless it is clean. */
+  async function rootRefused(nft: string, at: Stage, report?: string): Promise<boolean> {
+    const root = await reserveRootOf(nft, denom, net());
+    if (!root.ok) { stop(at, { problem: root.problem }); return true; }
+    if (root.value === null) { stop(at, { text: t("mw.red.rootUnknown") }); return true; }
+    if (root.value.k === "unclean") { stop(at, { text: t("mw.red.rootUnclean"), rule: `${root.value.rule}: ${root.value.message}`, report }); return true; }
+    return false;
+  }
+
   async function prepare(retry = 0, trackerClock?: { nowMs: number; at: number }) {
     if (!me || amount === null || !issuer) return;
     if (height === null) return stop("note", { text: t("mw.res.noHeight") });
@@ -185,6 +195,16 @@ export function RedeemScreen() {
       if (!c.ok) return stop("note", { text: t(`mw.red.rule.${c.rule}`), rule: `${c.rule}: ${c.message}` });
       expect = c.expect;
     } catch { return stop("note", { problem: localProblem("shape") }); }
+    // the reserve that pays it: its first box checked BEFORE the build request, so an unclean or unknown root does not
+    // use up a build of this pair (round 9 review, item 5). The tracker names the reserve by a box id; every box of a
+    // reserve holds its NFT, so one spent since still names it. One /v1 does not have yet: the check after the build.
+    const pre = listed ?? (await net().reservesOf(issuer, { priority: "user" }).then((l) => (l.ok ? l.value.find((r) => r.owner === issuer && r.token === tokenIdOf(denom) && r.nft === TRACKER_NFT) ?? null : null)));
+    if (pre) {
+      const lb = await net().box(pre.box, { priority: "user" });
+      if (!lb.ok && lb.problem.kind !== "not-found") return stop("note", { problem: lb.problem });
+      const preNft = lb.ok ? lb.value.box.tokens[0]?.tokenId : undefined;
+      if (preNft && (await rootRefused(preNft, "note"))) return;
+    }
     // 2. no commit in flight (a build now would read a tracker box about to be spent)
     setPhase({ k: "working", at: "commit" });
     const st = await net().trackerState({ priority: "user" });
@@ -249,14 +269,11 @@ export function RedeemScreen() {
         inputs.push(fb.value.box);
       }
     }
-    // the reserve's first box, checked by the wallet itself (round 9, A3): a reserve that did not start with the empty
-    // tree (or started with its refund clock running) is not redeemed from, whatever the tracker built
+    // the reserve the tracker built from, whatever it is: its first box checked too (the same NFT as before the build is
+    // remembered, so no second read)
     const rootNft = rb.value.box.tokens[0]?.tokenId;
     if (!rootNft) return stop("chain", { text: t("mw.red.l1Failed"), rule: "reserve-nft: the reserve box holds no token", report: b.value });
-    const root = await reserveRootOf(rootNft, denom, net());
-    if (!root.ok) return stop("chain", { problem: root.problem });
-    if (root.value === null) return stop("chain", { text: t("mw.red.rootUnknown") });
-    if (root.value.k === "unclean") return stop("chain", { text: t("mw.red.rootUnclean"), rule: `${root.value.rule}: ${root.value.message}`, report: b.value });
+    if (await rootRefused(rootNft, "chain", b.value)) return;
     const chain: ChainBoxes = { inputs, dataInputs: [tb.value.box] };
     // 6. L1
     setPhase({ k: "working", at: "l1" });

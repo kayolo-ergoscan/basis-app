@@ -194,7 +194,8 @@ function AddPayerCard({ me, bare }: { me: string; bare?: boolean }) {
   // already watched in every denomination; one watched from a receipt in one denomination gets the others added
   const old = key.ok ? list.find((w) => w.pk === key.key) ?? null : null;
   const have = !!old && WALLET_DENOMS.every((d) => watchedDenoms(old).includes(d));
-  const err = text.trim() && !key.ok ? t(`mw.pay.to.${key.reason}`) : self ? t("mw.pay.to.self") : have ? t("mw.recv.addHave") : undefined;
+  // a key off the curve has its own words here: it is read as a payer's key, not as a note's receiver (round 9)
+  const err = text.trim() && !key.ok ? (key.reason === "point" ? t("mw.recv.addPoint") : t(`mw.pay.to.${key.reason}`)) : self ? t("mw.pay.to.self") : have ? t("mw.recv.addHave") : undefined;
   const add = (e: FormEvent) => {
     e.preventDefault();
     if (!key.ok || self || have) return;

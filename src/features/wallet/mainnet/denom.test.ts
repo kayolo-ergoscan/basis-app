@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { FEE_TREE_HEX, TOKEN_RESERVE_TREE_HEX, p2pkTree, type UnsignedTx } from "@/mainnet/tx";
 import { tokenReserveAddress } from "@/mainnet/tx";
-import { UNKNOWN_DENOM, backToKey, entryAmtText, entryDenom, servedTokens, unknownDenomOf } from "./denom";
+import { UNKNOWN_DENOM, backToKey, entryAmtText, entryDenom, servedDenoms, servedTokens, unknownDenomOf } from "./denom";
 
 const OWNER = `02${"4a".repeat(32)}`;
 const SIG = "03faf2cb329f2e90d6d23b58d91bbb6c046aa143261cc21f52fbe2824bfcbf04";
@@ -59,5 +59,12 @@ describe("servedTokens (round 9: the tracker takes ERG reserves only since 3 Dec
     expect(servedTokens({ tokens: [SIG, RSA], tokenP2s: tokenReserveAddress() }).map((x) => x.symbol)).toEqual(["SigUSD", "rsADA"]);
     expect(servedTokens({ tokens: [RSA, "ab".repeat(32)], tokenP2s: tokenReserveAddress() }).map((x) => x.symbol)).toEqual(["rsADA"]);
     expect(servedTokens({ tokens: [SIG], tokenP2s: "another-contract" })).toEqual([]);
+  });
+
+  it("the home polls ERG pairs always and a token's pairs only while it is served (round 9 review, item 6)", () => {
+    expect([...servedDenoms(null)]).toEqual(["erg"]);
+    expect([...servedDenoms({ tokens: [], tokenP2s: tokenReserveAddress() })]).toEqual(["erg"]);
+    expect([...servedDenoms({ tokens: [SIG], tokenP2s: "another-contract" })]).toEqual(["erg"]);
+    expect([...servedDenoms({ tokens: [RSA], tokenP2s: tokenReserveAddress() })]).toEqual(["erg", `token:${RSA}`]);
   });
 });

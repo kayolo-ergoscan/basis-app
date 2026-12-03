@@ -174,6 +174,18 @@ describe("passphrases", () => {
     }
     expect(checkPassphrase("short one")).toMatchObject({ ok: false, strength: 0, issues: expect.not.arrayContaining(["weak"]) });
   });
+
+  it("round 9 review (item 7): a common password counts as a whole word, worth one pick from the list", () => {
+    // a common password with digits and a symbol: refused (it passed while the word only took 30 % off)
+    expect(checkPassphrase("Password12345!")).toMatchObject({ ok: false, issues: expect.arrayContaining(["common", "weak"]) });
+    expect(checkPassphrase("Trustno1 trustno1!")).toMatchObject({ ok: false, issues: expect.arrayContaining(["common", "weak"]) });
+    // a common word inside a longer one is not that word
+    for (const p of ["ergonomic chairs", "secretary of the lamp", "administration desk"]) expect([p, checkPassphrase(p).issues.includes("common")]).toEqual([p, false]);
+    // one common word beside others: the other words still count; two dictionary words alone stay short of the floor
+    // (a word list guesses them in about 2^30 tries), as before
+    expect(checkPassphrase("summer holidays by the sea")).toMatchObject({ ok: true, issues: expect.arrayContaining(["common"]) });
+    expect(checkPassphrase("summer holidays")).toMatchObject({ ok: false, issues: expect.arrayContaining(["common", "weak"]) });
+  });
 });
 
 describe("keys", () => {

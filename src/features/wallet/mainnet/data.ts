@@ -563,15 +563,20 @@ export async function trackedGateOf(pub: string, o?: NetOptions, n: Pick<WalletN
 /** What stops a new T1: the tracker's side (TrackedGate), or "chain", a reserve box at the key whose NFT this key
  *  minted that the tracker does not list yet (made on another device; money review P2-4), or "unchecked-chain", such
  *  boxes whose minting box /v1 does not have yet (they may be this key's own: wallet-t3 LOW-4), or "incomplete-chain"
- *  (round 9, BA-04): the chain's listing was longer than the wallet reads, or held more look-alikes at the key than it
- *  checks, so a missing reserve of this key is no proof (fail closed). */
-export type T1Gate = TrackedGate<TrackedReserve> | { k: "chain" } | { k: "unchecked-chain"; boxes: string[] } | { k: "incomplete-chain"; boxes: string[] };
+ *  (round 9, BA-04): more look-alikes at THIS key than the wallet checks per call, so a missing reserve of this key is no
+ *  proof (fail closed; the next call goes on past them). "none" with `partial`: the template-wide listing was longer
+ *  than the wallet reads (RESERVE_PAGES): a warning only, it does not stop a T1. */
+export type T1Gate = Exclude<TrackedGate<TrackedReserve>, { k: "none" }> | { k: "none"; partial?: true } | { k: "chain" } | { k: "unchecked-chain"; boxes: string[] } | { k: "incomplete-chain"; boxes: string[] };
 
 /**
  * One rule for the reserve screen and its prepare() (wallet-t3 P2): any ERG reserve the tracker lists for the key,
  * proven or not (trackedGateOf); when it lists none, any reserve box at the key whose NFT this key minted (mintedAmong
- * over the listing: boxes it did not mint are planted and do not count). "none" only over a complete listing whose
- * every box at the key was checked (round 9, BA-04); otherwise "incomplete-chain".
+ * over the listing: boxes it did not mint are planted and do not count). Only this key's own part fails closed: every
+ * box at the key that was read must be checked ("incomplete-chain" otherwise; round 9, BA-04). The listing itself is
+ * every reserve of the template (all keys; /v1 has no register filter: a register in a search body is HTTP 501), so
+ * anyone can make it longer than the wallet reads for a fraction of an ERG; a listing cut short therefore does not
+ * block every key on the site (review of round 9, item 2): it answers "none" with `partial`, which the screen shows as
+ * a warning. The tracker's list (trackedGateOf, read in full) and its own 409 for a second reserve still stand.
  */
 export async function t1GateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "reservesOf" | "box" | "reservesOnChain"> & Partial<Pick<WalletNet, "txOutputs">> = net(), token: string | null = null): Promise<Result<T1Gate>> {
   const opts = o ?? { priority: "user" };
@@ -585,8 +590,8 @@ export async function t1GateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "
   const m = minted.value;
   if (m.k === "mine") return { ok: true, value: { k: "chain" } };
   if (m.k === "unchecked") return { ok: true, value: { k: "unchecked-chain", boxes: m.boxes } };
-  if (m.k === "incomplete" || !onChain.value.complete) return { ok: true, value: { k: "incomplete-chain", boxes: m.k === "incomplete" ? m.boxes : [] } };
-  return { ok: true, value: { k: "none" } };
+  if (m.k === "incomplete") return { ok: true, value: { k: "incomplete-chain", boxes: m.boxes } };
+  return { ok: true, value: onChain.value.complete ? { k: "none" } : { k: "none", partial: true } };
 }
 
 /**
