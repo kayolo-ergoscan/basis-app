@@ -130,6 +130,7 @@ describe("L1 on R3 (rebuilt from the chain)", () => {
     ["the build reports another payout address", "payout", (p) => (p.summary.recipientAddress = p2pkAddress(ISSUER_A))],
     ["the chain copy of the reserve does not hash to its id", "box-ids", (_p, _x, c) => (c.inputs[0] = { ...c.inputs[0], value: c.inputs[0].value + 1n })],
     ["the transaction reads another data box", "box-ids", (p) => (p.unsigned.dataInputs = ["00".repeat(32)])],
+    ["the transaction spends the reserve twice (round 9, BA-06.1)", "box-ids", (p, _x, c) => { p.unsigned.inputs = [p.unsigned.inputs[0], p.unsigned.inputs[0]]; c.inputs = [c.inputs[0], c.inputs[0]]; }],
     ["the tracker's binary is another box", "box-binaries", (p) => (p.inputBinaries = [bytesToHex(serializeBox({ ...reserveIn, index: 1 }))])],
     ["the tracker key is the recipient", "tracker-key", (_p, x) => (x.trackerPk = RECEIVER_B)],
     ["the tracker box was replaced meanwhile", "tracker-box", (_p, x) => (x.currentTrackerBoxId = "00".repeat(32))],

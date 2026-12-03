@@ -24,7 +24,7 @@ import type { ErgoBox } from "../tx/model";
 import { noteMessage, verifyBasis, type Denomination } from "../tx/messages";
 import { VaultError } from "./errors";
 import { isObject } from "./record";
-import type { Hex } from "./keys";
+import { isPublicKeyHex, type Hex } from "./keys";
 
 /** More than 1/4 of the reserve needs the passphrase. */
 export const NOTE_PASSPHRASE_DIVISOR = 4n;
@@ -93,7 +93,8 @@ export function notePolicy(issuer: Hex, intent: NoteIntent, promised: ReadonlyMa
   const { recipient, total, reserveValue, prev } = intent;
   const denomination = intent.denomination ?? "erg";
   if (typeof denomination !== "string" || reserveTokenOf(denomination) === undefined) throw bad("the note's denomination is not one this wallet makes");
-  if (typeof recipient !== "string" || !PK.test(recipient) || recipient === issuer) throw bad("the note's recipient is not another public key");
+  // a point of the curve, not only its pattern (round 9, A6): a note to a string no secret can sign for is never redeemed
+  if (typeof recipient !== "string" || !PK.test(recipient) || !isPublicKeyHex(recipient) || recipient === issuer) throw bad("the note's recipient is not another public key");
   if (typeof total !== "bigint" || total <= 0n || total > I64_MAX) throw bad("the note's total is out of range");
   if (typeof reserveValue !== "bigint" || reserveValue < 0n) throw bad("the reserve value is out of range");
   let prevTotal = 0n;

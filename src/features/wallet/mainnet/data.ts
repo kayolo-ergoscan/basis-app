@@ -7,7 +7,7 @@ import { getMainnetVault, attachAutoLock, blocksNewT1, blocksNewT1In, isOpenStat
 import { backoffMs, localProblem, walletNet, type NetOptions, type Problem, type Result, type UnspentBox, type WalletNet } from "@/mainnet/net";
 import { FAILED_FOLLOW_BLOCKS, WATCH_STORAGE_KEY, depthAt, failedAtOf, followsFailed, followsFinal, nextTrackState, ownReserve, parseWatchStore, refundStartExpired, trackedGate, trustedNft, type OwnReserve, type TrackedGate, type TrackedRef, type WatchedIssuer } from "@/mainnet/flows";
 import { boundToUs, trackerClient, type Priority, type TrackedReserve } from "@/chain/ours";
-import { RESERVE_TREE_HEX, TOKEN_RESERVE_TREE_HEX, boxIdHolds, isWalletDenom, readReserve, tokenIdOf, type Denomination } from "@/mainnet/tx";
+import { RESERVE_TREE_HEX, TOKEN_RESERVE_TREE_HEX, boxIdHolds, checkReserveRoot, isWalletDenom, readReserve, reserveTreeEmpty, tokenIdOf, type Denomination, type ReserveRootRule } from "@/mainnet/tx";
 
 // ─── the vault ──────────────────────────────────────────────────────────────────────────────────
 
@@ -217,6 +217,8 @@ export const R = {
   reservesOnChain: (pk: string, denom: Denomination = "erg") => resource(`chain-reserves:${pk}${denomKey(denom)}`, (o) => net().reservesOnChain(pk, { ...o, denom })),
   /** The box that holds a reserve NFT now (/v1). */
   reserveByNft: (nft: string) => resource(`reserve-nft:${nft}`, (o) => net().reserveByNft(nft, o)),
+  /** One box by id (/v1): a box never changes, so a screen reads it once (the storage rent of a reserve box). */
+  box: (id: string) => resource(`box:${id}`, (o) => net().box(id, o)),
   keyStatus: (pk: string) => resource(`key:${pk}`, (o) => net().keyStatus(pk, o)),
   pair: (issuer: string, recipient: string, denom: Denomination = "erg") => resource(`pair:${issuer}:${recipient}${denomKey(denom)}`, (o) => net().pairNote(issuer, recipient, { ...o, denom })),
   /** The tracker's served denominations (GET /config/reserve-collateral): which tokens it takes reserves in. */
@@ -364,10 +366,14 @@ export const RETIRE_DEPTH = 10;
  * After a completed refund: the key's final T1 stops blocking a new reserve once the reserve with the T1's NFT is gone
  * from the reserve contract, spent by this completion of that NFT, at least 10 blocks deep (journal.retireT1's rule:
  * the reserve fully refunded, seen on chain). Other reserve boxes at the key (anyone can plant one) do not block it.
+ * It is retired with whether that reserve paid notes (round 9, A1: its last box's tree not empty; the completion's
+ * meta.redeemed, or that box read from /v1 for a completion signed before round 9): then the journal keeps refusing a
+ * new reserve of this key and denomination (N9).
  */
 export async function retireReserveOf(
-  vault: Pick<MainnetVault, "journal">, pub: string, done: Pick<JournalEntry, "kind" | "state" | "inclusionHeight" | "meta">, height: number,
+  vault: Pick<MainnetVault, "journal">, pub: string, done: Pick<JournalEntry, "kind" | "state" | "inclusionHeight" | "meta" | "inputs">, height: number,
   byNft: WalletNet["reserveByNft"] = (nft) => net().reserveByNft(nft),
+  box: WalletNet["box"] = (id) => net().box(id),
 ): Promise<boolean> {
   // the completion names its reserve's denomination (meta.denom, absent = ERG): that denomination's T1 is retired
   const denom = typeof done.meta.denom === "string" && isWalletDenom(done.meta.denom) ? done.meta.denom : "erg";
@@ -377,7 +383,14 @@ export async function retireReserveOf(
   if (done.kind !== "refund-end" || done.state !== "final" || done.meta.nft !== nft || depthAt(done.inclusionHeight, height) < RETIRE_DEPTH) return false;
   const left = await byNft(nft);
   if (!left.ok || (left.value !== null && (left.value.box.ergoTree === RESERVE_TREE_HEX || left.value.box.ergoTree === TOKEN_RESERVE_TREE_HEX))) return false;
-  await vault.journal.retireT1(t1.id);
+  let redeemed = typeof done.meta.redeemed === "boolean" ? done.meta.redeemed : null;
+  if (redeemed === null) {
+    // the reserve box the completion spent: its tree tells whether anyone was paid from it
+    const spent = done.inputs[0] ? await box(done.inputs[0]) : null;
+    if (!spent?.ok || !hashesToId(spent.value.box) || spent.value.box.tokens[0]?.tokenId !== nft) return false;
+    redeemed = !reserveTreeEmpty(spent.value.box);
+  }
+  await vault.journal.retireT1(t1.id, { redeemed });
   return true;
 }
 
@@ -391,6 +404,10 @@ const hashesToId = (b: Parameters<typeof boxIdHolds>[0]): boolean => { try { ret
 
 /** nft → the key whose P2PK held the box with that id (null: another tree). Per tab: a box never changes. */
 const minters = new Map<string, string | null>();
+/** nft → the transaction that spent the box with that id: the one that minted the NFT (minterOf learns it). */
+const mintTxs = new Map<string, string>();
+/** nft|denom → what the reserve's first box was (reserveRootOf). Per tab: a block's transaction never changes. */
+const roots = new Map<string, RootCheck>();
 const P2PK_TREE = /^0008cd(0[23][0-9a-f]{64})$/;
 
 /**
@@ -406,11 +423,46 @@ export async function minterOf(nft: string, box: WalletNet["box"] = (id, o) => n
   if (!hashesToId(b.value.box)) return { ok: false, problem: localProblem("shape", "the box an NFT was minted from does not hash to its id") };
   const key = P2PK_TREE.exec(b.value.box.ergoTree)?.[1] ?? null;
   minters.set(nft, key);
+  if (b.value.spentBy) mintTxs.set(nft, b.value.spentBy);
   return { ok: true, value: key };
 }
 
-/** Tests only: forget what minterOf learnt. */
-export function forgetMinters(): void { minters.clear(); }
+/** Tests only: forget what minterOf and reserveRootOf learnt. */
+export function forgetMinters(): void { minters.clear(); mintTxs.clear(); roots.clear(); }
+
+/** What a reserve's first box was (round 9, A3): "clean" as a reserve must start (checkReserveRoot), or "unclean" and why. */
+export type RootCheck = { k: "clean" } | { k: "unclean"; rule: ReserveRootRule; message: string };
+
+/**
+ * A3: the first box of a reserve, found by its NFT and checked by the wallet itself (checkReserveRoot): an NFT's id is
+ * the id of its minting transaction's first input, so the transaction that spent the box with that id (minterOf's read,
+ * or one more /v1 read) made the reserve's first box, its output holding the NFT. A reserve whose NFT was minted
+ * elsewhere and put into the contract later has no such first box: "unclean" too (the wallet's T1 and the tracker's
+ * template mint it into the reserve). null: /v1 does not show that transaction in a block yet (not remembered).
+ */
+export async function reserveRootOf(nft: string, denom: Denomination, n: Pick<WalletNet, "box" | "txOutputs"> = net(), o: NetOptions = { priority: "user" }): Promise<Result<RootCheck | null>> {
+  const key = `${nft}|${denom}`;
+  const hit = roots.get(key);
+  if (hit) return { ok: true, value: hit };
+  let tx = mintTxs.get(nft) ?? null;
+  if (tx === null) {
+    const b = await n.box(nft, o);
+    if (!b.ok) return b.problem.kind === "not-found" ? { ok: true, value: null } : b;
+    if (!hashesToId(b.value.box)) return { ok: false, problem: localProblem("shape", "the box an NFT was minted from does not hash to its id") };
+    if (!b.value.spentBy) return { ok: true, value: null };
+    tx = b.value.spentBy;
+    mintTxs.set(nft, tx);
+  }
+  const outs = await n.txOutputs(tx, o);
+  if (!outs.ok) return outs;
+  if (outs.value === null) return { ok: true, value: null };
+  const first = outs.value.find((b) => b.tokens.some((t) => t.tokenId === nft));
+  if (!first) return { ok: false, problem: localProblem("shape", "the transaction that spent the NFT's box holds no box with that NFT") };
+  const c = checkReserveRoot(first, denom);
+  const v: RootCheck = c.ok ? { k: "clean" } : { k: "unclean", rule: c.rule, message: c.message };
+  roots.set(key, v);
+  return { ok: true, value: v };
+}
 
 /**
  * The reserves the tracker follows for a key, as reserve NFTs. The tracker names a reserve by its box id (its `nft` is
@@ -418,9 +470,11 @@ export function forgetMinters(): void { minters.clear(); }
  * a reserve's chain holds the same NFT, so a box id the tracker has not updated yet still names it. Entries of
  * another tracker, and boxes that do not read as a reserve of that owner, are left out; each NFT is checked to be
  * minted by its owner (`genuine`, minterOf: the tracker can be made to name a planted box; null while /v1 does not
- * have the minting box yet).
+ * have the minting box yet). Given `txOutputs` (every screen's read; some tests leave it out), `genuine` also needs the
+ * reserve's first box to have started as a reserve must (round 9, A3: reserveRootOf; an unclean one is not genuine, one
+ * /v1 cannot show yet is null).
  */
-export async function trackedRefs(list: readonly TrackedReserve[], box: WalletNet["box"] = (id, o) => net().box(id, o)): Promise<Result<TrackedRef[]>> {
+export async function trackedRefs(list: readonly TrackedReserve[], box: WalletNet["box"] = (id, o) => net().box(id, o), txOutputs?: WalletNet["txOutputs"]): Promise<Result<TrackedRef[]>> {
   const out: TrackedRef[] = [];
   for (const r of list) {
     if (!boundToUs(r)) continue;
@@ -433,37 +487,53 @@ export async function trackedRefs(list: readonly TrackedReserve[], box: WalletNe
     if (!rr.ok || rr.info.owner !== r.owner) continue;
     const m = await minterOf(rr.info.nft, box);
     if (!m.ok) return m;
-    out.push({ box: r.box, owner: r.owner, nft: rr.info.nft, token: r.token, genuine: m.value === undefined ? null : m.value === rr.info.owner });
+    let genuine = m.value === undefined ? null : m.value === rr.info.owner;
+    if (genuine === true && txOutputs) {
+      const root = await reserveRootOf(rr.info.nft, denom, { box, txOutputs });
+      if (!root.ok) return root;
+      genuine = root.value === null ? null : root.value.k === "clean";
+    }
+    out.push({ box: r.box, owner: r.owner, nft: rr.info.nft, token: r.token, genuine });
   }
   return { ok: true, value: out };
 }
 
-/** Reserve boxes of the listing a T1 must not duplicate: whether one of them (the first 10 distinct boxes, in the
- *  order the /v1 listing gives them; the wallet does not sort it) holds an NFT this key minted ("mine"). Boxes minted
- *  elsewhere are planted and do not count. One whose minting box /v1 does not have yet may be this key's own (the
- *  index lags): "unchecked", with those boxes, which stops a T1 too (wallet-t3 LOW-4). */
-export const MINTED_CHECK_MAX = 10;
-export type MintedAmong = { k: "mine" } | { k: "unchecked"; boxes: string[] } | { k: "none" };
+/** Reserve boxes of the listing a T1 must not duplicate: whether one of them (in the order the /v1 listing gives them;
+ *  the wallet does not sort it) holds an NFT this key minted ("mine"). Boxes minted elsewhere are planted and do not
+ *  count. One whose minting box /v1 does not have yet may be this key's own (the index lags): "unchecked", with those
+ *  boxes, which stops a T1 too (wallet-t3 LOW-4). At most MINTED_CHECK_MAX NFTs not known yet are looked up per call
+ *  (one /v1 read each, remembered for the tab): boxes left after that, read as this key's reserves, are "incomplete"
+ *  (round 9, BA-04: never "none" over boxes it did not check), which stops a T1 too; the next call goes on from there. */
+export const MINTED_CHECK_MAX = 25;
+export type MintedAmong = { k: "mine" } | { k: "unchecked"; boxes: string[] } | { k: "incomplete"; boxes: string[] } | { k: "none" };
 export async function mintedAmong(boxes: readonly UnspentBox[], pub: string, box: WalletNet["box"] = (id, o) => net().box(id, o), denom: Denomination = "erg"): Promise<Result<MintedAmong>> {
   const seen = new Set<string>();
+  const reads = new Set<string>();
   const unchecked: string[] = [];
+  const left: string[] = [];
   for (const u of boxes) {
-    if (seen.has(u.box.boxId) || seen.size >= MINTED_CHECK_MAX) continue;
+    if (seen.has(u.box.boxId)) continue;
     seen.add(u.box.boxId);
     const rr = readReserve(u.box, denom);
     if (!rr.ok || rr.info.owner !== pub) continue;
+    // one /v1 read per NFT minterOf does not know yet, MINTED_CHECK_MAX of them per call; what it learnt stays for the
+    // tab, so asking again later goes on past them (paging through a long list), and what is left now is not known
+    if (!minters.has(rr.info.nft) && !reads.has(rr.info.nft)) {
+      if (reads.size >= MINTED_CHECK_MAX) { left.push(u.box.boxId); continue; }
+      reads.add(rr.info.nft);
+    }
     const m = await minterOf(rr.info.nft, box);
     if (!m.ok) return m;
     if (m.value === pub) return { ok: true, value: { k: "mine" } };
     if (m.value === undefined) unchecked.push(u.box.boxId);
   }
-  return { ok: true, value: unchecked.length > 0 ? { k: "unchecked", boxes: unchecked } : { k: "none" } };
+  return { ok: true, value: unchecked.length > 0 ? { k: "unchecked", boxes: unchecked } : left.length > 0 ? { k: "incomplete", boxes: left } : { k: "none" } };
 }
 
 /** The tracker's reserves of a key as reserve NFTs (trackedRefs), read fresh. */
 export async function trackedOf(pub: string, o?: NetOptions): Promise<Result<TrackedRef[]>> {
   const l = await net().reservesOf(pub, o ?? { priority: "user" });
-  return l.ok ? trackedRefs(l.value, (id) => net().box(id, o ?? { priority: "user" })) : l;
+  return l.ok ? trackedRefs(l.value, (id) => net().box(id, o ?? { priority: "user" }), (tx) => net().txOutputs(tx, o ?? { priority: "user" })) : l;
 }
 
 /**
@@ -473,15 +543,16 @@ export async function trackedOf(pub: string, o?: NetOptions): Promise<Result<Tra
  * wallet cannot prove, and one /v1 cannot show yet (the box, or its minting box) as not checked yet. Entry by entry:
  * a box /v1 does not have does not hide the others (wallet-t3 LOW-3); a failed read is still the whole answer's.
  */
-export async function trackedGateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "reservesOf" | "box"> = net(), token: string | null = null): Promise<Result<TrackedGate<TrackedReserve>>> {
+export async function trackedGateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "reservesOf" | "box"> & Partial<Pick<WalletNet, "txOutputs">> = net(), token: string | null = null): Promise<Result<TrackedGate<TrackedReserve>>> {
   const opts = o ?? { priority: "user" };
   const l = await n.reservesOf(pub, opts);
   if (!l.ok) return l;
   const erg = l.value.filter((r) => r.owner === pub && r.token === token);
   if (erg.length === 0) return { ok: true, value: { k: "none" } };
   const refs: TrackedRef[] = [];
+  const outs = n.txOutputs;
   for (const r of erg) {
-    const one = await trackedRefs([r], (id) => n.box(id, opts));
+    const one = await trackedRefs([r], (id) => n.box(id, opts), outs ? (tx) => outs(tx, opts) : undefined);
     if (one.ok) refs.push(...one.value);
     else if (one.problem.kind === "not-found") refs.push({ box: r.box, owner: r.owner, nft: "", token, genuine: null });
     else return one;
@@ -491,16 +562,18 @@ export async function trackedGateOf(pub: string, o?: NetOptions, n: Pick<WalletN
 
 /** What stops a new T1: the tracker's side (TrackedGate), or "chain", a reserve box at the key whose NFT this key
  *  minted that the tracker does not list yet (made on another device; money review P2-4), or "unchecked-chain", such
- *  boxes whose minting box /v1 does not have yet (they may be this key's own: wallet-t3 LOW-4). */
-export type T1Gate = TrackedGate<TrackedReserve> | { k: "chain" } | { k: "unchecked-chain"; boxes: string[] };
+ *  boxes whose minting box /v1 does not have yet (they may be this key's own: wallet-t3 LOW-4), or "incomplete-chain"
+ *  (round 9, BA-04): the chain's listing was longer than the wallet reads, or held more look-alikes at the key than it
+ *  checks, so a missing reserve of this key is no proof (fail closed). */
+export type T1Gate = TrackedGate<TrackedReserve> | { k: "chain" } | { k: "unchecked-chain"; boxes: string[] } | { k: "incomplete-chain"; boxes: string[] };
 
 /**
  * One rule for the reserve screen and its prepare() (wallet-t3 P2): any ERG reserve the tracker lists for the key,
  * proven or not (trackedGateOf); when it lists none, any reserve box at the key whose NFT this key minted (mintedAmong
- * over the best-effort listing: boxes it did not mint are planted and do not count, an incomplete listing does not
- * block).
+ * over the listing: boxes it did not mint are planted and do not count). "none" only over a complete listing whose
+ * every box at the key was checked (round 9, BA-04); otherwise "incomplete-chain".
  */
-export async function t1GateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "reservesOf" | "box" | "reservesOnChain"> = net(), token: string | null = null): Promise<Result<T1Gate>> {
+export async function t1GateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "reservesOf" | "box" | "reservesOnChain"> & Partial<Pick<WalletNet, "txOutputs">> = net(), token: string | null = null): Promise<Result<T1Gate>> {
   const opts = o ?? { priority: "user" };
   const denom: Denomination = token === null ? "erg" : `token:${token}`;
   const tracked = await trackedGateOf(pub, opts, n, token);
@@ -510,7 +583,10 @@ export async function t1GateOf(pub: string, o?: NetOptions, n: Pick<WalletNet, "
   const minted = await mintedAmong(onChain.value.boxes, pub, (id) => n.box(id, opts), denom);
   if (!minted.ok) return minted;
   const m = minted.value;
-  return { ok: true, value: m.k === "mine" ? { k: "chain" } : m.k === "unchecked" ? { k: "unchecked-chain", boxes: m.boxes } : { k: "none" } };
+  if (m.k === "mine") return { ok: true, value: { k: "chain" } };
+  if (m.k === "unchecked") return { ok: true, value: { k: "unchecked-chain", boxes: m.boxes } };
+  if (m.k === "incomplete" || !onChain.value.complete) return { ok: true, value: { k: "incomplete-chain", boxes: m.k === "incomplete" ? m.boxes : [] } };
+  return { ok: true, value: { k: "none" } };
 }
 
 /**

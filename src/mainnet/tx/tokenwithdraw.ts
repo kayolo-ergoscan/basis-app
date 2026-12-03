@@ -99,6 +99,8 @@ export function checkTokenWithdraw(tx: UnsignedTx, inputs: readonly ErgoBox[], w
     tx.inputs.forEach((inp, i) => {
       if (inp.boxId !== inputs[i].boxId || inp.extension.length !== 0 || inputs[i].ergoTree !== owner || !boxIdHolds(inputs[i])) refuse("inputs", `input ${i} is not an owner box with a verified id`);
     });
+    // one box twice would count its ERG and tokens twice in the totals (round 9, BA-06.1)
+    if (new Set(tx.inputs.map((i) => i.boxId)).size !== tx.inputs.length) refuse("inputs", "a box is spent twice");
     if (new Set(tx.inputs.map((i) => i.boxId)).size !== tx.inputs.length) refuse("inputs", "a box is spent twice");
     if (sum(inputs.map((b) => tokenIn(b, tk.id))) < want.amount) refuse("totals", `the inputs hold less than ${want.amount} of ${tk.symbol}`);
     const outs = tx.outputs;

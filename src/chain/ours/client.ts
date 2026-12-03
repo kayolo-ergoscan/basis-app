@@ -94,17 +94,23 @@ export function normalizeNft(v: unknown): Hex | null {
 /** A compressed secp256k1 public key (33 bytes, 02/03 prefix). */
 export const isPubKey = (s: string): boolean => /^0[23][0-9a-f]{64}$/i.test(s);
 
-/** What a person may type to name a key: the 66-hex public key, or a P2PK address on mainnet. */
-export function parseKeyInput(input: string): { ok: true; key: Hex; from: "hex" | "address" } | { ok: false; reason: "empty" | "format" | "notP2pk" | "checksum" | "testnet" } {
+export type KeyInputReason = "empty" | "format" | "notP2pk" | "checksum" | "testnet" | "point";
+
+/** What a person may type to name a key: the 66-hex public key, or a P2PK address on mainnet. Given `onCurve` (the
+ *  wallet passes its secp256k1 check; this module stays free of curve code for the pages that sign nothing), the key
+ *  must be a point of the curve too (round 9, A6: "point" otherwise): 02/03 and 64 hex characters are not enough, about
+ *  half of such strings name no point, so no secret could ever sign for them (a note to one could never be redeemed). */
+export function parseKeyInput(input: string, onCurve?: (key: Hex) => boolean): { ok: true; key: Hex; from: "hex" | "address" } | { ok: false; reason: KeyInputReason } {
   const s = input.trim();
   if (!s) return { ok: false, reason: "empty" };
-  if (/^[0-9a-f]+$/i.test(s)) return isPubKey(s) ? { ok: true, key: s.toLowerCase(), from: "hex" } : { ok: false, reason: "format" };
+  if (/^[0-9a-f]+$/i.test(s)) return !isPubKey(s) ? { ok: false, reason: "format" } : onCurve && !onCurve(s.toLowerCase()) ? { ok: false, reason: "point" } : { ok: true, key: s.toLowerCase(), from: "hex" };
   if (!/^[1-9A-HJ-NP-Za-km-z]{30,}$/.test(s)) return { ok: false, reason: "format" };
   try {
     const a = parseAddress(s);
     if (!a.checksumOk) return { ok: false, reason: "checksum" };
     if (a.network !== "mainnet") return { ok: false, reason: "testnet" };
     if (a.type !== "P2PK" || !isPubKey(a.content)) return { ok: false, reason: "notP2pk" };
+    if (onCurve && !onCurve(a.content.toLowerCase())) return { ok: false, reason: "point" };
     return { ok: true, key: a.content.toLowerCase(), from: "address" };
   } catch {
     return { ok: false, reason: "format" };

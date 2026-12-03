@@ -3,11 +3,11 @@
 import { describe, expect, it } from "vitest";
 import { createServerClock } from "../../chain/ours/clock";
 import type { RawAnswer, RawOptions } from "../../chain/ours/raw";
-import { RESERVE_TEMPLATE_HASH, p2pkTree } from "../tx";
+import { EMPTY_RESERVE_R5, RESERVE_TEMPLATE_HASH, p2pkTree } from "../tx";
 import { p2pkBox } from "../tx/testkit";
 import { ISSUER_A, R3_RESERVE_IN, TEXT } from "../tx/fixtures/chain";
 import { backoffMs, problemOf, reasonOf } from "./problems";
-import { REDEMPTION_TIMEOUT_MS, createWalletNet, parseBroadcast, parseMempool, parseUnspentPage, mempoolInflow, type WalletNet } from "./wallet";
+import { REDEMPTION_TIMEOUT_MS, RESERVE_PAGES, createWalletNet, parseBroadcast, parseMempool, parseUnspentPage, mempoolInflow, type WalletNet } from "./wallet";
 
 const ME = "03" + "ab".repeat(32);
 const OTHER = "02" + "cd".repeat(32);
@@ -186,10 +186,27 @@ describe("wallet routes", () => {
     const none = await net.reservesOnChain(OTHER);
     expect(none.ok && none.value.boxes).toEqual([]);
     expect(await net.reservesOnChain("02ab")).toMatchObject({ ok: false, problem: { kind: "refused" } });
-    // more reserves than four pages: a missing one is no proof
+    // more reserves than the pages read (RESERVE_PAGES, 500 boxes since round 9): a missing one is no proof
     const many = fakeNet({ "/boxes/unspent/byErgoTreeTemplateHash/*": ans(200, page([], true)) });
     expect(await many.net.reservesOnChain(ISSUER_A)).toEqual({ ok: true, value: { boxes: [], complete: false } });
-    expect(many.calls).toHaveLength(4);
+    expect(many.calls).toHaveLength(RESERVE_PAGES);
+    expect(RESERVE_PAGES).toBe(10);
+  });
+
+  it("txOutputs (round 9, A3): a block's transaction outputs, each hashing to its id; not in a block = null", async () => {
+    const t1 = JSON.parse(TEXT.t1) as { id: string; outputs: { boxId: string }[] };
+    const { net, calls } = fakeNet({ [`/transactions/${TX}`]: [ans(200, TEXT.t1), ans(404, `{"error":"not_found"}`), ans(200, TEXT.t1.replace(`"value":"1000000000"`, `"value":"1000000001"`))] });
+    const r = await net.txOutputs(TX);
+    expect(r.ok && r.value?.map((b) => b.boxId)).toEqual(t1.outputs.map((o) => o.boxId));
+    expect(r.ok && r.value?.[0].registers[1]).toBe(EMPTY_RESERVE_R5);
+    expect(calls[0]).toMatchObject({ route: `/transactions/${TX}`, o: { method: "GET" } });
+    expect(await net.txOutputs(TX)).toEqual({ ok: true, value: null });
+    expect(await net.txOutputs(TX)).toMatchObject({ ok: false, problem: { kind: "shape" } }); // an output that does not hash
+    expect(await net.txOutputs("zz")).toMatchObject({ ok: false, problem: { kind: "refused" } });
+    const other = fakeNet({ [`/transactions/${TX}`]: ans(200, TEXT.t1.replace(`"id":"${TX}"`, `"id":"${"11".repeat(32)}"`)) });
+    expect(await other.net.txOutputs(TX)).toMatchObject({ ok: false, problem: { kind: "shape" } });
+    const pending = fakeNet({ [`/transactions/${TX}`]: ans(200, `{"id":"${TX}","inclusionHeight":null,"outputs":[]}`) });
+    expect(await pending.net.txOutputs(TX)).toEqual({ ok: true, value: null });
   });
 
   it("box: re-read from the chain with its spender", async () => {

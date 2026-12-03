@@ -3,7 +3,7 @@
 import { bytesToHex } from "@noble/hashes/utils";
 import { describe, expect, it } from "vitest";
 import { p2pkAddress } from "@/chain/decode";
-import { openVault, type MainnetVault } from "@/mainnet/vault";
+import { isPublicKeyHex, openVault, type MainnetVault } from "@/mainnet/vault";
 import { FakeBrowser, PASS, TEST_ITERATIONS } from "@/mainnet/vault/__tests__/fakes";
 import V from "@/mainnet/vault/__tests__/seed-vectors.json";
 import { findExpected, importSeedKey, listSeedKeys, type SeedFields } from "./seedflow";
@@ -64,6 +64,9 @@ describe("seed import flow: the address the user expects", () => {
     expect(findExpected(r.keys, "")).toEqual({ k: "empty" });
     expect(findExpected(r.keys, "not an address")).toEqual({ k: "bad", reason: "format" });
     expect(findExpected(r.keys, other.address.slice(0, -1) + (other.address.endsWith("a") ? "b" : "a"))).toEqual({ k: "bad", reason: "checksum" });
+    // a key that is no point of the curve (round 9, A6): said so, never "not among these"
+    const offCurve = (() => { for (let i = 1; ; i++) { const k = `02${i.toString(16).padStart(64, "0")}`; if (!isPublicKeyHex(k)) return k; } })();
+    expect(findExpected(r.keys, offCurve)).toEqual({ k: "bad", reason: "point" });
   });
 
   it("a mnemonic password moves every address: the address of the words without it is not found with it", async () => {

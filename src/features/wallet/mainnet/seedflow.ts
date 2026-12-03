@@ -2,8 +2,8 @@
 // expects, and bring the chosen key into the vault through vault.importHex. The words and the mnemonic password are
 // never held here: they are read from the two fields on screen when needed (SeedFields), and those fields are emptied
 // once the key is in. What comes back is public (indexes, public keys, addresses).
-import { parseKeyInput } from "@/chain/ours";
-import { SEED_MAX_INDEX, checkMnemonic, seedFromMnemonic, seedKeys, seedSecret, type MainnetVault, type SeedKey, type SeedProblem } from "@/mainnet/vault";
+import { parseKeyInput, type KeyInputReason } from "@/chain/ours";
+import { SEED_MAX_INDEX, checkMnemonic, isPublicKeyHex, seedFromMnemonic, seedKeys, seedSecret, type MainnetVault, type SeedKey, type SeedProblem } from "@/mainnet/vault";
 
 /** The two fields that hold the words and the mnemonic password (on screen: the DOM, never React state). */
 export interface SeedFields {
@@ -33,13 +33,13 @@ const problemOf = (c: SeedProblem): SeedProblem =>
 
 export type ExpectedMatch =
   | { k: "empty" }
-  | { k: "bad"; reason: "format" | "notP2pk" | "checksum" | "testnet" }
+  | { k: "bad"; reason: Exclude<KeyInputReason, "empty"> }
   | { k: "found"; key: SeedKey }
   | { k: "none" };
 
 /** The address (or 66-hex public key) the user expects, looked up among the derived keys. */
 export function findExpected(keys: readonly SeedKey[], text: string): ExpectedMatch {
-  const p = parseKeyInput(text);
+  const p = parseKeyInput(text, isPublicKeyHex);
   if (!p.ok) return p.reason === "empty" ? { k: "empty" } : { k: "bad", reason: p.reason };
   const key = keys.find((x) => x.pub === p.key);
   return key ? { k: "found", key } : { k: "none" };

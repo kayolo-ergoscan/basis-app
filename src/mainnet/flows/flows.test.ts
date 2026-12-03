@@ -18,10 +18,10 @@ import {
   PREV_NOTE_AHEAD_MS, checkPreviousNote, coverage, laterNoteCovers, noteBody, noteEntryFields, noteTimestamp, pairJournalOf, pairStateOf, reserveCoverage, reserveTag, signNote, storedIsEntry,
 } from "./notes";
 import { decodeReceipt, encodeReceipt, fragmentOf, parseRequest, receiptLink, requestLink, verifyReceipt } from "./receipt";
-import { REDEEM_MIN, noteView, payoutOf, redeemableAmount, submitBodyOf, submitVerdict } from "./redeem";
+import { REDEEM_MIN, ergRedeemMax, noteView, owedOnNote, payoutOf, redeemableAmount, redemptionInputIds, submitBodyOf, submitVerdict } from "./redeem";
 import { FAILED_FOLLOW_BLOCKS, FINAL_RECHECK_DEPTH, depthAt, followsFailed, followsFinal, nextTrackState, refundStartExpired } from "./track";
 import { localProblem, problemOf } from "../net";
-import { parseWatchStore, unwatchIssuer, watchExtras, watchIssuer } from "./watch";
+import { firstRedeemable, parseWatchStore, receiptIn, redeemLinkOf, unwatchIssuer, watchExtras, watchIssuer, watchedDenoms, type WatchedIssuer } from "./watch";
 
 const SK_A = secretBytes(2n), SK_B = secretBytes(3n);
 const A = bytesToHex(publicKeyOf(SK_A)), B = bytesToHex(publicKeyOf(SK_B));
@@ -396,6 +396,26 @@ describe("watched issuers", () => {
   });
 });
 
+describe("the home's debts in every denomination (round 9, BA-02)", () => {
+  const SIG = `token:${"03faf2cb329f2e90d6d23b58d91bbb6c046aa143261cc21f52fbe2824bfcbf04"}` as const;
+  const rc = { total: "5", timestamp: "1", signature: "ab".repeat(65) };
+  const ergOnly: WatchedIssuer = { pk: A, name: null, addedAt: 1, receipt: rc };
+  const tokenToo: WatchedIssuer = { pk: B, name: null, addedAt: 1, receipt: null, tokens: [{ denom: SIG, receipt: rc }] };
+  it("names the denominations, the receipt in each, and the Redeem link of each pair", () => {
+    expect(watchedDenoms(tokenToo)).toEqual(["erg", SIG]);
+    expect(receiptIn(tokenToo, "erg")).toBeNull();
+    expect(receiptIn(tokenToo, SIG)).toEqual(rc);
+    expect(receiptIn(ergOnly, "erg")).toEqual(rc);
+    expect(redeemLinkOf(A, "erg")).toBe(`/wallet/mainnet/redeem#issuer=${A}`);
+    expect(redeemLinkOf(B, SIG)).toBe(`/wallet/mainnet/redeem#issuer=${B}&d=sigusd`);
+  });
+  it("leads «Redeem» to the first pair that can be redeemed now, a token pair too", () => {
+    expect(firstRedeemable([ergOnly, tokenToo], (pk, d) => pk === B && d === SIG)).toEqual({ pk: B, denom: SIG });
+    expect(firstRedeemable([ergOnly, tokenToo], () => true)).toEqual({ pk: A, denom: "erg" });
+    expect(firstRedeemable([ergOnly, tokenToo], () => false)).toBeNull();
+  });
+});
+
 describe("an expired refund start (re-review P2)", () => {
   const start = (r7: string | undefined): Pick<JournalEntry, "kind" | "meta"> => ({ kind: "refund-start", meta: r7 === undefined ? {} : { r7 } });
   it("is dead once the tip reaches R7 (basis.es: R7 >= HEIGHT), and only then", () => {
@@ -463,4 +483,44 @@ describe("following a transaction", () => {
 
 it("the R3 fixture parses with the strict reader (sanity for the receiver's screens)", () => {
   expect(() => parseJson(TEXT.r3Tracker)).not.toThrow();
+});
+
+describe("a redemption's journal inputs (round 9, BA-03)", () => {
+  const ids = ["a1", "b2", "c3"].map((x) => x.repeat(32));
+  const tx = { inputs: ids.map((boxId) => ({ boxId, extension: [] })) };
+  it("keeps every box the transaction spends, the reserve first (a token redemption's fee boxes too)", () => {
+    expect(redemptionInputIds(tx, ids.map((boxId) => ({ boxId })))).toEqual(ids);
+    expect(redemptionInputIds({ inputs: [tx.inputs[0]] }, [{ boxId: ids[0] }])).toEqual([ids[0]]);
+  });
+  it("refuses boxes read from the chain that are not the transaction's inputs one for one", () => {
+    expect(() => redemptionInputIds(tx, ids.slice(0, 2).map((boxId) => ({ boxId })))).toThrow(/not the redemption's inputs/);
+    expect(() => redemptionInputIds(tx, [ids[1], ids[0], ids[2]].map((boxId) => ({ boxId })))).toThrow();
+    expect(() => redemptionInputIds({ inputs: [] }, [])).toThrow();
+  });
+});
+
+describe("«You owe» on the home (round 9, BA-06.6)", () => {
+  it("is the newest total less what the pair redeemed, not the signed total; unknown while the pair is not read", () => {
+    expect(owedOnNote(5n, null)).toBeNull();
+    expect(owedOnNote(5n, { total: 5n, redeemed: 0n })).toBe(5n);
+    expect(owedOnNote(5n, { total: 5n, redeemed: 3n })).toBe(2n);
+    expect(owedOnNote(5n, { total: 5n, redeemed: 5n })).toBe(0n);
+    // the journal's note is newer than the tracker's (not stored yet): its total, less what was redeemed
+    expect(owedOnNote(8n, { total: 5n, redeemed: 3n })).toBe(5n);
+    // a later note from another device: the tracker's total
+    expect(owedOnNote(5n, { total: 9n, redeemed: 3n })).toBe(6n);
+    expect(owedOnNote(5n, { total: 5n, redeemed: 7n })).toBe(0n);
+  });
+});
+
+describe("«All» on Redeem in ERG (round 9, BA-06.3)", () => {
+  const BOX = 1_000_000n;
+  it("stops at the issuer's reserve less what waits for the chain less one box", () => {
+    expect(ergRedeemMax(300_000_000n, 1_000_000_000n)).toEqual({ max: 300_000_000n, keptOne: false });
+    expect(ergRedeemMax(1_000_000_000n, 1_000_000_000n)).toEqual({ max: 1_000_000_000n - BOX, keptOne: true });
+    expect(ergRedeemMax(1_000_000_000n, 1_000_000_000n, 400_000_000n)).toEqual({ max: 600_000_000n - BOX, keptOne: true });
+    expect(ergRedeemMax(5n, BOX)).toEqual({ max: 0n, keptOne: true });
+    expect(ergRedeemMax(5n, 0n)).toEqual({ max: 0n, keptOne: true });
+    expect(ergRedeemMax(300_000_000n, 1_000_000_000n, -5n)).toEqual({ max: 300_000_000n, keptOne: false });
+  });
 });

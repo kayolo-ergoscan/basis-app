@@ -7,7 +7,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { useT } from "@/app/lang";
 import { Callout, Key, Num, Seg, units } from "@/ui";
 import { dpOfUnits, fragmentOf } from "@/mainnet/flows";
-import { WALLET_DENOMS, denomDecimals, denomOfSlug, denomSlug, denomSymbol, mergedTokens, p2pkTree, reserveTokenById, reserveTokenOf, tokenIdOf, tokenReserveAddress, type Denomination, type ReserveToken, type Token, type UnsignedTx } from "@/mainnet/tx";
+import { RESERVE_TOKENS, WALLET_DENOMS, denomDecimals, denomOfSlug, denomSlug, denomSymbol, mergedTokens, p2pkTree, reserveTokenById, reserveTokenOf, tokenIdOf, tokenReserveAddress, type Denomination, type ReserveToken, type Token, type UnsignedTx } from "@/mainnet/tx";
 import { R, useResource } from "./data";
 import { Erg, ergText } from "./ui";
 
@@ -126,6 +126,23 @@ export function useServed(denom: Denomination): Served {
   if (!c.value) return { k: "unknown" };
   if (c.value.tokenP2s !== tokenReserveAddress()) return { k: "contract" };
   return c.value.tokens.includes(token) ? { k: "yes" } : { k: "no" };
+}
+
+/** The wallet's tokens the tracker takes as reserve collateral now, under the token contract this wallet builds
+ *  (round 9: none since 3 December 2026, when it went back to ERG only); empty while unknown. */
+export function servedTokens(c: { tokens: readonly string[]; tokenP2s: string } | null): ReserveToken[] {
+  if (!c || c.tokenP2s !== tokenReserveAddress()) return [];
+  return RESERVE_TOKENS.filter((x) => c.tokens.includes(x.id));
+}
+
+/** The Fund and Receive hint for token reserves: only for tokens the tracker takes now, so the page never offers a
+ *  reserve the tracker would not follow (and nothing while it is asked). */
+export function FundTokensHint() {
+  const t = useT();
+  const c = useResource(R.collateral(), { everyMs: 300_000 });
+  const served = servedTokens(c.value);
+  if (served.length === 0) return null;
+  return <p className="t-small mw-dim">{t("mw.dn.fundTokens", { syms: served.map((x) => x.symbol).join(" / ") })}</p>;
 }
 
 /** What the screen says when the tracker does not take this token's reserves (yet), or serves another contract. */

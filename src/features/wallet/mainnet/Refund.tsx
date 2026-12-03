@@ -12,11 +12,11 @@ import { useT } from "@/app/lang";
 import { Callout, Card, Countdown, Field, Key, Switch, Tag, TextInput, int } from "@/ui";
 import { ContractXray } from "@/viz";
 import {
-  MINER_FEE_NANOERG, REFUND_PERIOD_BLOCKS, checkReserveAction, checkReserveActionContract, computeTxId, loadContractAvl, readReserve, refundClock, reserveAddress,
+  MINER_FEE_NANOERG, REFUND_PERIOD_BLOCKS, checkReserveAction, checkReserveActionContract, computeTxId, loadContractAvl, readReserve, refundClock, reserveAddress, reserveTreeEmpty,
   tokenIdOf, tokenReserveAddress, type ErgoBox, type L2Result, type ReserveActionKind, type ReserveInfo, type UnsignedTx,
 } from "@/mainnet/tx";
 import { isBroadcastLimit, mempoolSpending, ownReserve, planRefundComplete, planRefundStart, spendable, trustedNft, type OwnReserve } from "@/mainnet/flows";
-import { RESERVE_ACTION_KINDS, isOpenState, isVaultError, type JournalEntry } from "@/mainnet/vault";
+import { RESERVE_ACTION_KINDS, isOpenState, isVaultError, type JournalEntry, type JournalMetaValue } from "@/mainnet/vault";
 import type { Problem } from "@/mainnet/net";
 import { freshHeight, refreshHeight } from "@/app/height";
 import { useMw } from "./ctx";
@@ -202,13 +202,16 @@ export function RefundScreen() {
       if (!fresh.value || fresh.value.box.boxId !== ri.box.boxId) return back(t("mw.res.changed"));
       // a token reserve's entries name their denomination; the completion's amount is then the tokens that come back
       // (raw units) and `erg` the ERG with them; ERG entries are what they were
-      const meta: Record<string, string> = ri.token
+      // the completion records whether the reserve it closes paid notes (its tree not empty): the journal then refuses
+      // a new reserve of this key and denomination (round 9, A1: N9)
+      const redeemed = !reserveTreeEmpty(ri.box);
+      const meta: Record<string, JournalMetaValue> = ri.token
         ? kind === "refund-start"
           ? { amount: "0", reserveBox: ri.box.boxId, nft: ri.nft, r7: review.r7!.toString(), reserveValue: ri.collateral.toString(), denom }
-          : { amount: ri.collateral.toString(), erg: review.payout!.toString(), reserveBox: ri.box.boxId, nft: ri.nft, r7: ri.refundHeight.toString(), denom }
+          : { amount: ri.collateral.toString(), erg: review.payout!.toString(), reserveBox: ri.box.boxId, nft: ri.nft, r7: ri.refundHeight.toString(), denom, redeemed }
         : kind === "refund-start"
           ? { amount: "0", reserveBox: ri.box.boxId, nft: ri.nft, r7: review.r7!.toString(), reserveValue: ri.box.value.toString() }
-          : { amount: review.payout!.toString(), reserveBox: ri.box.boxId, nft: ri.nft, r7: ri.refundHeight.toString() };
+          : { amount: review.payout!.toString(), reserveBox: ri.box.boxId, nft: ri.nft, r7: ri.refundHeight.toString(), redeemed };
       entry = await signReserve(vault, kind, tx, [ri.box, ...inputs], meta, tip, pass);
     } catch (e) {
       if (isVaultError(e, "wrong-passphrase")) { setPassWrong(true); return setPhase(review); }

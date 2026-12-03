@@ -5,7 +5,7 @@
 // An issuer's token notes are watched too once a receipt in that token is imported, or in every denomination of the
 // wallet when the payer is added by key without a receipt (`tokens`, absent for ERG only: an ERG-only list is stored
 // exactly as before). Each denomination keeps its own newest receipt; nothing is summed.
-import { isWalletDenom, type Denomination } from "../tx";
+import { denomSlug, isWalletDenom, type Denomination } from "../tx";
 import type { NoteReceipt } from "./receipt";
 
 export const WATCH_STORAGE_KEY = "basis.mainnet.watch.v1";
@@ -29,6 +29,19 @@ export interface WatchedToken { denom: Denomination; receipt: StoredReceipt | nu
 
 /** The denominations an issuer is watched in: ERG first, then its tokens. */
 export const watchedDenoms = (w: WatchedIssuer): Denomination[] => ["erg", ...(w.tokens ?? []).map((x) => x.denom)];
+
+/** The newest receipt of an issuer in one denomination (null: none imported). */
+export const receiptIn = (w: WatchedIssuer, d: Denomination): StoredReceipt | null => (d === "erg" ? w.receipt : w.tokens?.find((x) => x.denom === d)?.receipt ?? null);
+
+/** Where «Redeem» leads for one pair (round 9, BA-02): the Redeem screen on that issuer, in that denomination. */
+export const redeemLinkOf = (pk: string, d: Denomination): string => `/wallet/mainnet/redeem#issuer=${pk}${d === "erg" ? "" : `&d=${denomSlug(d)}`}`;
+
+/** The first pair that can be redeemed now, in the list's order and each issuer's watchedDenoms order (BA-02: the
+ *  home's «Redeem» key leads there, a token pair too, not always to ERG). */
+export function firstRedeemable(list: readonly WatchedIssuer[], can: (pk: string, d: Denomination) => boolean): { pk: string; denom: Denomination } | null {
+  for (const w of list) for (const d of watchedDenoms(w)) if (can(w.pk, d)) return { pk: w.pk, denom: d };
+  return null;
+}
 
 type Store = Record<string, WatchedIssuer[]>;
 

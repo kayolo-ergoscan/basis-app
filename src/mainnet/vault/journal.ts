@@ -126,6 +126,23 @@ export const t1DenomOf = (e: Pick<JournalEntry, "meta">): string => (typeof e.me
  *  a SigUSD T1 and the other way round. */
 export const blocksNewT1In = (e: JournalEntry, denom: string): boolean => blocksNewT1(e) && t1DenomOf(e) === denom;
 
+/**
+ * The wallet's own N9 guard (round 9, A1): the reserve contract reads which notes were redeemed, and how much, only from
+ * R5 of the reserve box it spends. A new reserve of the same key and denomination starts with an empty R5, so every note
+ * redeemed from the earlier one could be redeemed from it again. The entry that shows it: a retired T1 of `pub` in
+ * `denom` whose reserve ended with redemptions (meta.redeemed, recorded by retireT1), or a final refund completion of
+ * that denomination that spent a reserve with redemptions (meta.redeemed, recorded when it was signed). null: this
+ * journal knows of none (the tracker's 409 reserve_reopen_blocked and the mark it leaves, markReopenBlocked, still stop
+ * one).
+ */
+export function reopenBlockedBy(entries: readonly JournalEntry[], pub: Hex, denom: string): JournalEntry | null {
+  return entries.find((e) => e.pub === pub && t1DenomOf(e) === denom && e.meta.redeemed === true &&
+    ((e.kind === "t1" && (e.retiredAt ?? null) !== null) || (e.kind === "refund-end" && e.state === "final"))) ?? null;
+}
+
+/** The STORE_META key of a reopen mark (markReopenBlocked). */
+const reopenKey = (pub: Hex, denom: string): string => `reopen|${pub}|${denom}`;
+
 /** Scope of the receiver's build-request timestamps (design §6.6). */
 export const buildScope = (receiver: Hex): string => `build|${receiver}`;
 /** Scope of an issuer's note timestamps toward one recipient. */
@@ -207,13 +224,15 @@ export async function dropJournalOf(t: DbTx, pub: Hex): Promise<number> {
   const open = mine.find((e) => isOpenState(e.state));
   if (open) throw new VaultError("journal-unresolved", "some journal entries of this key are still open", { id: open.id, state: open.state });
   for (const e of mine) await t.delete(STORE_JOURNAL, e.id);
-  for (const k of await t.keys(STORE_META)) if (k.startsWith(`ts|build|${pub}`) || k.startsWith(`ts|note|${pub}|`)) await t.delete(STORE_META, k);
+  for (const k of await t.keys(STORE_META)) if (k.startsWith(`ts|build|${pub}`) || k.startsWith(`ts|note|${pub}|`) || k.startsWith(`reopen|${pub}|`)) await t.delete(STORE_META, k);
   return mine.length;
 }
 
 export class MainnetJournal {
   readonly #deps: JournalDeps;
   #entries: readonly JournalEntry[] = Object.freeze([]);
+  /** The reopen marks (markReopenBlocked) as `pub|denom`, read with the entries. */
+  #reopen: ReadonlySet<string> = new Set();
   readonly #listeners = new Set<() => void>();
 
   constructor(deps: JournalDeps) {
@@ -238,8 +257,9 @@ export class MainnetJournal {
 
   /** Re-reads every entry (after a change in another tab) and notifies subscribers. */
   async reload(): Promise<readonly JournalEntry[]> {
-    const all = await this.#db().read((t) => t.getAll<unknown>(STORE_JOURNAL));
+    const [all, metaKeys] = await this.#db().read(async (t) => [await t.getAll<unknown>(STORE_JOURNAL), await t.keys(STORE_META)] as const);
     this.#entries = Object.freeze(all.filter(isEntry).map(freezeEntry).sort(byNewest));
+    this.#reopen = new Set(metaKeys.filter((k) => k.startsWith("reopen|")).map((k) => k.slice("reopen|".length)));
     for (const l of [...this.#listeners]) l();
     return this.#entries;
   }
@@ -301,8 +321,14 @@ export class MainnetJournal {
         }
       }
       if (entry.kind === "t1") {
-        const first = all.find((e) => e.pub === entry.pub && blocksNewT1In(e, t1DenomOf(entry)));
+        const denom = t1DenomOf(entry);
+        const first = all.find((e) => e.pub === entry.pub && blocksNewT1In(e, denom));
         if (first) throw new VaultError("t1-exists", "this key already has a reserve creation in the journal", { id: first.id, state: first.state });
+        // N9 (A1): an earlier reserve of this key and denomination paid notes; a new one would let them be paid again
+        const paid = reopenBlockedBy(all.map(freezeEntry), entry.pub, denom);
+        if (paid || (await t.get<unknown>(STORE_META, reopenKey(entry.pub, denom))) !== undefined) {
+          throw new VaultError("reopen-blocked", "an earlier reserve of this key and denomination paid notes: a new one would let them be paid again", { denom, id: paid?.id ?? null });
+        }
       }
       await t.put(STORE_JOURNAL, entry.id, entry);
       return entry;
@@ -355,14 +381,38 @@ export class MainnetJournal {
 
   /**
    * Records that the reserve of a final T1 no longer exists (fully refunded): that T1 stops blocking a new one. Call it
-   * only after the chain shows the refund final and no reserve of this key left.
+   * only after the chain shows the refund final and no reserve of this key left. `redeemed`: whether that reserve ended
+   * with redemptions in its tree (R5 not the empty tree); true keeps a new T1 of this key and denomination refused
+   * (reopenBlockedBy, N9). A later call may only add `redeemed: true`, never take it back.
    */
-  async retireT1(id: string): Promise<JournalEntry> {
+  async retireT1(id: string, o: { redeemed?: boolean } = {}): Promise<JournalEntry> {
+    const redeemed = o.redeemed;
+    if (redeemed !== undefined && typeof redeemed !== "boolean") throw bad("redeemed is true or false");
     return this.#mutate(id, (e, now) => {
       if (e.kind !== "t1" || e.state !== "final") throw new VaultError("bad-transition", "only a final reserve creation can be retired", { id, kind: e.kind, state: e.state });
-      if ((e.retiredAt ?? null) !== null) return e;
-      return { ...e, retiredAt: now, updatedAt: now };
+      const meta = redeemed === undefined || e.meta.redeemed === true ? e.meta : checkMeta({ ...e.meta, redeemed });
+      if ((e.retiredAt ?? null) !== null) return meta === e.meta ? e : { ...e, meta, updatedAt: now };
+      return { ...e, meta, retiredAt: now, updatedAt: now };
     });
+  }
+
+  /**
+   * Remembers that the tracker refused a new reserve of this key and denomination because an earlier one paid notes
+   * (409 reserve_reopen_blocked): the screen then stops offering one and record() refuses a T1, also after a reload and
+   * in other tabs. Kept until the key's journal is wiped with it.
+   */
+  async markReopenBlocked(pub: Hex, denom: string): Promise<void> {
+    if (!isPublicKeyHex(pub)) throw bad("pub must be a compressed public key in lowercase hex");
+    if (typeof denom !== "string" || !/^(erg|token:[0-9a-f]{64})$/.test(denom)) throw bad("not a denomination");
+    const now = this.#deps.now();
+    await this.#db().write((t) => t.put(STORE_META, reopenKey(pub, denom), { at: now }));
+    await this.#changed();
+  }
+
+  /** Whether this browser knows that a new reserve of this key and denomination would reopen paid notes (N9): from the
+   *  entries (reopenBlockedBy) or from a mark the tracker's refusal left (markReopenBlocked). Read with the snapshot. */
+  reopenBlocked(pub: Hex, denom: string = "erg"): boolean {
+    return reopenBlockedBy(this.#entries, pub, denom) !== null || this.#reopen.has(`${pub}|${denom}`);
   }
 
   async #mutate(id: string, fn: (e: JournalEntry, now: number) => JournalEntry): Promise<JournalEntry> {

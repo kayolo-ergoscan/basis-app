@@ -8,7 +8,7 @@ import type {
 import {
   CURRENT_TEMPLATES, EMERGENCY_BLOCKS, EMPTY_DIGEST, FEE_TREE_PREFIX, addressOfErgoTree, assessExit, decodeBasisRegisters,
   decodeConstant, emergencyClock, p2pkAddress, p2pkKeyOfTree, p2sAddress, parseErgoTree, regHex, templateHashSync, tokenKind,
-  type TrackerLookup,
+  type RootFacts, type TrackerLookup,
 } from "./decode";
 import { pinnedToken } from "./reserveTokens";
 
@@ -265,6 +265,8 @@ export function liveTrackerLookup(seed: Seed, nft: Hex, L: LiveData["trackers"][
 }
 
 type Lookup = (nft: Hex) => TrackerLookup | null;
+/** A reserve box → its reserve's first box (round 9, A3), by the lineage this tab knows; null: not known. */
+type RootLookup = (id: Hex) => RootFacts | null;
 
 // ─── reserves ───────────────────────────────────────────────────────────────────────────────────
 
@@ -292,14 +294,14 @@ export function payerOf(d: Pick<TxDetail, "inputs">): Address | null {
   return best;
 }
 
-function reserveFromSeed(seed: Seed, r: SeedReserve, live: LiveData, tip: number, lookup: Lookup, next: Map<Hex, Hex>): ReserveView {
+function reserveFromSeed(seed: Seed, r: SeedReserve, live: LiveData, tip: number, lookup: Lookup, next: Map<Hex, Hex>, root: RootLookup = () => null): ReserveView {
   const { byId } = contractIndex(seed);
   const creator = seedPayerOf(seed, r);
   const c = byId.get(r.contract) ?? null;
   const seen = live.spent[r.id];
   const unspent = !r.spent && !seen;
   const exit = unspent && c
-    ? assessExit({ ownerExit: c.ownerExit, ownerKey: r.owner?.key ?? null, tree: r.r5, r6: r.r6, ownNft: r.nft?.id ?? null, r7: r.r7, tracker: r.r6 ? lookup(r.r6) : null, tip })
+    ? assessExit({ ownerExit: c.ownerExit, ownerKey: r.owner?.key ?? null, tree: r.r5, r6: r.r6, ownNft: r.nft?.id ?? null, r7: r.r7, tracker: r.r6 ? lookup(r.r6) : null, tip, root: root(r.id) })
     : null;
   return {
     id: r.id,
@@ -343,7 +345,7 @@ function lastCheck(live: LiveData, id: Hex, templateHash: Hex | null): ReserveVi
   return tpl.at > own.at ? tpl : own;
 }
 
-function reserveFromLive(seed: Seed, b: LiveBox, live: LiveData, tip: number, lookup: Lookup, prev: Map<Hex, Hex>, next: Map<Hex, Hex>): ReserveView | null {
+function reserveFromLive(seed: Seed, b: LiveBox, live: LiveData, tip: number, lookup: Lookup, prev: Map<Hex, Hex>, next: Map<Hex, Hex>, root: RootLookup = () => null): ReserveView | null {
   const c = contractOf(seed, b.ergoTree, b.templateHash);
   if (!c) return null;
   const seen = live.spent[b.id];
@@ -351,7 +353,7 @@ function reserveFromLive(seed: Seed, b: LiveBox, live: LiveData, tip: number, lo
   const key = b.basis.key;
   const r7 = b.regs.R7 ? Number(b.basis.refundHeight) : null;
   const exit = unspent
-    ? assessExit({ ownerExit: c.ownerExit, ownerKey: key, tree: b.basis.tree, r6: b.basis.nft, ownNft: b.basis.ownNft, r7, tracker: b.basis.nft ? lookup(b.basis.nft) : null, tip })
+    ? assessExit({ ownerExit: c.ownerExit, ownerKey: key, tree: b.basis.tree, r6: b.basis.nft, ownNft: b.basis.ownNft, r7, tracker: b.basis.nft ? lookup(b.basis.nft) : null, tip, root: root(b.id) })
     : null;
   const coll = c.kind === "erg" ? null : b.assets[1] ?? null;
   const madeBy = (b.tx ? live.txs[b.tx] : undefined) ?? Object.values(live.txs).find((x) => x.reserveOut?.boxId === b.id);
@@ -602,9 +604,34 @@ export function buildObservatory({ seed, live, tip, status }: BuildInput): Obser
   for (const d of Object.values(live.txs)) if (d.reserveIn && d.reserveOut) link(d.reserveIn.boxId, d.reserveOut.boxId);
   const linked = boxLinks(seed, live, extra);
   for (const [to, from] of linked) link(from, to);
+  // each reserve's first box (A3): back along the lineage to the box its creation made (seed origin, or a live box whose
+  // transaction is read as a creation); unknown when the lineage breaks before it
+  const seedById = new Map(seed.reserves.map((r) => [r.id, r]));
+  const liveById = new Map(extra.map((b) => [b.id, b]));
+  const madeByOf = (b: LiveBox) => (b.tx ? live.txs[b.tx] : undefined) ?? Object.values(live.txs).find((x) => x.reserveOut?.boxId === b.id);
+  const roots = new Map<Hex, RootFacts | null>();
+  const root: RootLookup = (start) => {
+    if (roots.has(start)) return roots.get(start)!;
+    let found: RootFacts | null = null;
+    let id: Hex | null = start;
+    for (let steps = 0; id !== null && steps <= seedById.size + liveById.size; steps++) {
+      const s = seedById.get(id);
+      if (s) {
+        if (s.origin === "creation") { found = { tree: s.r5, r7: s.r7 }; break; }
+        id = s.prev ?? prev.get(id) ?? null;
+        continue;
+      }
+      const b = liveById.get(id);
+      if (!b) break;
+      if (madeByOf(b)?.kind === "creation") { found = { tree: b.basis.tree, r7: b.regs.R7 ? b.basis.refundHeight : null }; break; }
+      id = prev.get(id) ?? null;
+    }
+    roots.set(start, found);
+    return found;
+  };
   const reserves: ReserveView[] = [
-    ...extra.map((b) => reserveFromLive(seed, b, live, height, lookup, prev, next)).filter((r): r is ReserveView => !!r),
-    ...seed.reserves.map((r) => reserveFromSeed(seed, r, live, height, lookup, next)),
+    ...extra.map((b) => reserveFromLive(seed, b, live, height, lookup, prev, next, root)).filter((r): r is ReserveView => !!r),
+    ...seed.reserves.map((r) => reserveFromSeed(seed, r, live, height, lookup, next, root)),
   ].sort((a, b) => b.height - a.height);
   const reserveMap = new Map(reserves.map((r) => [r.id, r]));
 

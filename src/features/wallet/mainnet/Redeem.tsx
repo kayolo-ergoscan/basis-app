@@ -16,12 +16,12 @@ import {
   TRACKER_NFT, loadContractAvl, parseBuildResponse, parseStoredNote, parseSubmitResponse, redemptionSubmitBody, signRedemption, signedBuildRequest, tokenIdOf,
   type CheckedRedemption, type ChainBoxes, type Denomination, type ErgoBox, type L2Result, type RedemptionExpectation,
 } from "@/mainnet/tx";
-import { REDEEM_FEE, REDEEM_MIN, fragmentOf, noteView, parseUnits, payoutOf, redeemPrefill, submitBodyOf, submitVerdict, tokenRedeemMax, unitsInput, type NoteView, type SubmitVerdict } from "@/mainnet/flows";
+import { REDEEM_FEE, REDEEM_MIN, ergRedeemMax, fragmentOf, noteView, parseUnits, payoutOf, redeemPrefill, redemptionInputIds, submitBodyOf, submitVerdict, tokenRedeemMax, unitsInput, type NoteView, type SubmitVerdict } from "@/mainnet/flows";
 import { buildScope, isVaultError, type JournalEntry, type MainnetVault } from "@/mainnet/vault";
 import { localProblem, type Problem } from "@/mainnet/net";
 import { ContractXray } from "@/viz";
 import { useMw } from "./ctx";
-import { R, net, useResource, useWatchList } from "./data";
+import { R, net, reserveRootOf, useResource, useWatchList } from "./data";
 import { EntryProgress } from "./send";
 import { ChainLink, CopyReport, Erg, FlowSteps, ProblemText, Steps, TimeHint, TxReview, ergText, useVaultError, type StepItem } from "./ui";
 import { Gate } from "./gate";
@@ -140,17 +140,20 @@ export function RedeemScreen() {
   if (pair.value && me) { try { const n = parseStoredNote(pair.value); if (n.recipient === me.pub && n.issuer === issuer) view = noteView(n); } catch { view = null; } }
   // a token reserve keeps at least one raw unit (review LOW-3): the most now is min(redeemable, the issuer's tokens − 1),
   // from the tracker's listing of the issuer's reserve in this token (the build check reads the box itself)
-  const issuerRes = useResource(tok && issuer ? R.reservesOf(issuer) : null, { everyMs: 120_000, enabled: !!issuer });
-  const listed = tok ? (issuerRes.value ?? []).find((r) => r.owner === issuer && r.token === tokenIdOf(denom) && r.nft === TRACKER_NFT) ?? null : null;
+  // an ERG reserve keeps one box (0.001 ERG) in its output (round 9, BA-06.3): «All» and the prefill stop there once
+  // the listing is read; without it the note's figure stands (an ERG redemption never waits for the listing)
+  const issuerRes = useResource(issuer ? R.reservesOf(issuer) : null, { everyMs: 120_000, enabled: !!issuer });
+  const listed = (issuerRes.value ?? []).find((r) => r.owner === issuer && r.token === tokenIdOf(denom) && r.nft === TRACKER_NFT) ?? null;
   // a token's cap needs the issuer's collateral: while the listing is not loaded (or failed, or lacks the reserve)
   // there is no "All" and no prefill (second review LOW-3); a typed amount is still checked against the reserve box
   const capKnown = !tok || listed !== null;
-  const cap = view && capKnown ? (listed ? tokenRedeemMax(view.redeemableNow, listed.collateral, listed.pendingRedemption) : { max: view.redeemableNow, keptOne: false }) : null;
+  const cap = view && capKnown ? (listed ? (tok ? tokenRedeemMax : ergRedeemMax)(view.redeemableNow, listed.collateral, listed.pendingRedemption) : { max: view.redeemableNow, keptOne: false }) : null;
   const maxNow = cap ? cap.max : view?.redeemableNow ?? 0n;
   // the amount last filled in by the screen: a token amount the user has not touched follows the cap when it changes
   const [prefilled, setPrefilled] = useState("");
   useEffect(() => {
-    const next = redeemPrefill({ capMax: cap?.max ?? null, amountText, prefilled, min: minAmount, token: tok, decimals: denomDecimals(denom) });
+    // the amount the screen filled in follows the cap in ERG too, once the reserve's listing arrives (BA-06.3)
+    const next = redeemPrefill({ capMax: cap?.max ?? null, amountText, prefilled, min: minAmount, token: true, decimals: denomDecimals(denom) });
     if (next) { setAmountText(next.amountText); setPrefilled(next.prefilled); }
   }, [cap?.max]); // eslint-disable-line react-hooks/exhaustive-deps
   const amount = parseUnits(amountText, denomDecimals(denom));
@@ -246,6 +249,14 @@ export function RedeemScreen() {
         inputs.push(fb.value.box);
       }
     }
+    // the reserve's first box, checked by the wallet itself (round 9, A3): a reserve that did not start with the empty
+    // tree (or started with its refund clock running) is not redeemed from, whatever the tracker built
+    const rootNft = rb.value.box.tokens[0]?.tokenId;
+    if (!rootNft) return stop("chain", { text: t("mw.red.l1Failed"), rule: "reserve-nft: the reserve box holds no token", report: b.value });
+    const root = await reserveRootOf(rootNft, denom, net());
+    if (!root.ok) return stop("chain", { problem: root.problem });
+    if (root.value === null) return stop("chain", { text: t("mw.red.rootUnknown") });
+    if (root.value.k === "unclean") return stop("chain", { text: t("mw.red.rootUnclean"), rule: `${root.value.rule}: ${root.value.message}`, report: b.value });
     const chain: ChainBoxes = { inputs, dataInputs: [tb.value.box] };
     // 6. L1
     setPhase({ k: "working", at: "l1" });
@@ -265,6 +276,7 @@ export function RedeemScreen() {
   async function sign() {
     if (phase.k !== "review" || !me) return;
     const { l1, tip } = phase;
+    const chainInputs = phase.chain.inputs;
     setPhase({ k: "sending" });
     let entry: JournalEntry;
     try {
@@ -277,7 +289,8 @@ export function RedeemScreen() {
           : { issuer: l1.expect.issuer, amount: l1.expect.amount.toString(), newRedeemed: l1.build.newAlreadyRedeemed.toString(), payout: l1.payout.toString(), fee: l1.fee.toString(), trackerBox: l1.build.trackerBoxId, reserveBox: l1.build.reserveBoxId };
         const rebuilt = submitBodyOf({ signedRaw: s.signedRaw, unsignedRaw: l1.build.unsignedRaw, issuer: meta.issuer, recipient: l1.expect.recipient, amount: l1.expect.amount, newRedeemed: l1.build.newAlreadyRedeemed });
         if (rebuilt !== body) throw new Error("the submit body cannot be rebuilt from the journal");
-        return { txId: s.txId, signedRaw: s.signedRaw, unsignedRaw: l1.build.unsignedRaw, inputs: [l1.build.reserveBoxId], meta, height: tip };
+        // every box the transaction spends (BA-03: a token redemption's fee boxes too), so a conflict on any is seen
+        return { txId: s.txId, signedRaw: s.signedRaw, unsignedRaw: l1.build.unsignedRaw, inputs: redemptionInputIds(l1.build.unsigned, chainInputs), meta, height: tip };
       }, { inputBoxes: phase.chain.inputs });
     } catch (e) { return stop("l2", { text: isVaultError(e) ? verr(e) : t("mw.red.signFailed"), atSigning: true }); }
     // recorded: from here on the entry tells what happened, never "nothing was signed"
@@ -365,7 +378,8 @@ export function RedeemScreen() {
                         <AmountInput value={amountText} onChange={setAmountText} unit={denomSymbol(denom)} max={view ? { label: t("mw.red.all"), disabled: !cap, onMax: () => { if (cap) setAmountText(unitsInput(cap.max, denomDecimals(denom))); } } : undefined} />
                       </Field>
                       {view && tok && !cap && <p className="t-small mw-dim">{t("mw.dn.redCapUnknown", { sym: denomSymbol(denom) })}</p>}
-                      {cap?.keptOne && listed && <p className="t-small mw-dim">{t("mw.dn.redKeepOne", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom), sym: denomSymbol(denom) })}{listed.pendingRedemption > 0n && <> {t("mw.dn.redPending", { pending: amtText(listed.pendingRedemption, denom) })}</>}</p>}
+                      {cap?.keptOne && listed && !tok && <p className="t-small mw-dim">{t("mw.red.keepBox", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom) })}{listed.pendingRedemption > 0n && <> {t("mw.dn.redPending", { pending: amtText(listed.pendingRedemption, denom) })}</>}</p>}
+                      {cap?.keptOne && listed && tok && <p className="t-small mw-dim">{t("mw.dn.redKeepOne", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom), sym: denomSymbol(denom) })}{listed.pendingRedemption > 0n && <> {t("mw.dn.redPending", { pending: amtText(listed.pendingRedemption, denom) })}</>}</p>}
                       {amount !== null && amount >= minAmount && (tok
                         ? <p className="t-body">{t("mw.red.payout")} <b><Amt raw={amount} denom={denom} tone="up" /></b> <span className="t-small mw-dim">{t("mw.dn.redPayoutWhy", { erg: ergText(TOKEN_RECIPIENT_BOX_NANOERG) })}</span></p>
                         : <p className="t-body">{t("mw.red.payout")} <b><Erg nano={payoutOf(amount)} tone="up" /></b> <span className="t-small mw-dim">{t("mw.red.payoutWhy", { fee: ergText(REDEEM_FEE) })}</span></p>)}

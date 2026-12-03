@@ -198,6 +198,10 @@ describe("coins, signing and broadcast JSON (synthetic key)", () => {
     const sweep = buildWithdraw({ owner: me.pubHex, inputs: free, to, amount: 300_000_000n - FEE, fee: FEE, height });
     expect(sweep.outputs.length).toBe(2);
     expect(checkWithdraw(sweep, free, { owner: me.pubHex, to, amount: 300_000_000n - FEE, fee: FEE, height })).toEqual({ ok: true });
+    // one box listed twice (round 9, BA-06.1): its ERG would count twice
+    const twice = [free[0], free[0]];
+    const dup = buildWithdraw({ owner: me.pubHex, inputs: twice, to, amount: 600_000_000n - FEE, fee: FEE, height });
+    expect(checkWithdraw(dup, twice, { owner: me.pubHex, to, amount: 600_000_000n - FEE, fee: FEE, height })).toMatchObject({ ok: false, rule: "inputs", message: "a box is spent twice" });
   });
 
   it("the fee is 0.001 … 0.002 ERG, on balanced transactions (the range line alone refuses)", () => {

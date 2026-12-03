@@ -2,7 +2,8 @@
 // P2PK(owner), every token (SigUSD, rsADA and any other the spent boxes held), never only the reserve's.
 import { describe, expect, it } from "vitest";
 import { FEE_TREE_HEX, TOKEN_RESERVE_TREE_HEX, p2pkTree, type UnsignedTx } from "@/mainnet/tx";
-import { UNKNOWN_DENOM, backToKey, entryAmtText, entryDenom, unknownDenomOf } from "./denom";
+import { tokenReserveAddress } from "@/mainnet/tx";
+import { UNKNOWN_DENOM, backToKey, entryAmtText, entryDenom, servedTokens, unknownDenomOf } from "./denom";
 
 const OWNER = `02${"4a".repeat(32)}`;
 const SIG = "03faf2cb329f2e90d6d23b58d91bbb6c046aa143261cc21f52fbe2824bfcbf04";
@@ -48,5 +49,15 @@ describe("a journal entry's denomination (second review LOW-4)", () => {
     const t = (k: string) => `<${k}>`;
     expect(entryAmtText(t, 1_250n, UNKNOWN_DENOM)).toBe("<mw.dn.unknownAmt>");
     expect(entryAmtText(t, 1_250n, `token:${SIG}`)).toMatch(/^12.50\sSigUSD$/);
+  });
+});
+
+describe("servedTokens (round 9: the tracker takes ERG reserves only since 3 December 2026)", () => {
+  it("lists only the wallet's tokens the tracker names, under the contract the wallet builds; nothing while unknown", () => {
+    expect(servedTokens(null)).toEqual([]);
+    expect(servedTokens({ tokens: [], tokenP2s: tokenReserveAddress() })).toEqual([]);
+    expect(servedTokens({ tokens: [SIG, RSA], tokenP2s: tokenReserveAddress() }).map((x) => x.symbol)).toEqual(["SigUSD", "rsADA"]);
+    expect(servedTokens({ tokens: [RSA, "ab".repeat(32)], tokenP2s: tokenReserveAddress() }).map((x) => x.symbol)).toEqual(["rsADA"]);
+    expect(servedTokens({ tokens: [SIG], tokenP2s: "another-contract" })).toEqual([]);
   });
 });

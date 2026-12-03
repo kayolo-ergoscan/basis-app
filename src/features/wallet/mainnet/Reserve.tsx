@@ -32,6 +32,7 @@ import { EntryProgress, signAndSend } from "./send";
 import { ChainLink, Erg, FlowSteps, ProblemText, ReserveTag, TimeHint, TxReview, ergText, useVaultError } from "./ui";
 import { Gate } from "./gate";
 import { Amt, DenomSwitch, NotServed, TokensAfter, amtText, backToKey, denomQuery, tokenOf, useDenom, useDenomPhase, useServed } from "./denom";
+import { BoxRentById, RentNote } from "./rent";
 
 type Phase =
   | { k: "idle" }
@@ -60,6 +61,7 @@ export function ReserveCard({ r }: { r: TrackedReserve }) {
       <p className="t-small">{t("mw.res.box")} <ChainLink kind="box" id={r.box} /> · {t("mw.res.updated", { h: int(r.updatedHeight) })}</p>
       {cov !== null && cov < 100 && (lowOnlyForNow ? <Callout tone="calm">{t("mw.res.settling")}</Callout> : <Callout tone="alarm">{t("mw.res.under")}</Callout>)}
       <ReserveLifeBlock refundHeight={r.refundHeight} denom={d} />
+      <BoxRentById id={r.box} denom={d} />
     </Card>
   );
 }
@@ -92,7 +94,20 @@ export function ReserveLifeBlock({ refundHeight, denom = "erg" }: { refundHeight
 }
 
 /** Why prepare() refuses a T1, by the gate's answer (t1GateOf): one rule with what the screen shows. */
-const T1_REFUSED = { own: "mw.res.hasReserve", unproven: "mw.res.hasUnproven", unchecked: "mw.res.hasUnchecked", "unchecked-chain": "mw.res.hasUnchecked", chain: "mw.res.hasReserveChain" } as const;
+const T1_REFUSED = { own: "mw.res.hasReserve", unproven: "mw.res.hasUnproven", unchecked: "mw.res.hasUnchecked", "unchecked-chain": "mw.res.hasUnchecked", chain: "mw.res.hasReserveChain", "incomplete-chain": "mw.res.hasIncomplete" } as const;
+
+/** Round 9, A1 (N9): this key paid notes from an earlier reserve in this denomination, so a new one would let those
+ *  notes be redeemed again. No form: the way on is a new key. */
+function ReopenBlocked() {
+  const t = useT();
+  return (
+    <Callout tone="alarm" title={t("mw.res.reopenT")}>
+      <p>{t("mw.err.reopenBlocked")}</p>
+      <p className="t-small">{t("mw.res.reopenHow")}</p>
+      <Key size="sm" to="/wallet/mainnet/settings">{t("mw.res.reopenGo")}</Key>
+    </Callout>
+  );
+}
 
 /** Reserves the tracker lists under this key whose NFT this key did not mint (wallet-t3 P2): said plainly, never shown
  *  as the key's reserve; no T1 is offered either, since the tracker would quarantine a second reserve of the key. */
@@ -160,6 +175,9 @@ export function ReserveScreen() {
   const unproven = gate.value?.k === "unproven" ? gate.value.rs : null;
   const unchecked = gate.value?.k === "unchecked" ? gate.value.rs.map((r) => r.box) : gate.value?.k === "unchecked-chain" ? gate.value.boxes : null;
   const onChainOnly = gate.value?.k === "chain";
+  const incomplete = gate.value?.k === "incomplete-chain" ? gate.value.boxes : null;
+  // N9 (A1): an earlier reserve of this key in this denomination paid notes (the journal, or the tracker's refusal)
+  const reopen = !!me && vault.journal.reopenBlocked(me.pub, denom);
   // the form waits for the gate's first answer (a problem shows the form too: prepare() reads it again and says why)
   const gateKnown = gate.value !== null || gate.problem !== null;
 
@@ -183,6 +201,7 @@ export function ReserveScreen() {
     R.t1Gate(me.pub).put(g.value);
     if (g.value.k !== "none") return fail({ text: t(T1_REFUSED[g.value.k]) });
     if (await vault.journal.activeT1(me.pub)) return fail({ text: t("mw.res.hasT1") });
+    if (vault.journal.reopenBlocked(me.pub, "erg")) return fail({ text: t("mw.err.reopenBlocked") });
     const mem = await net().mempool(me.address, { priority: "user" });
     if (!mem.ok) return fail({ problem: mem.problem });
     if (mempoolCreatesReserve(mem.value, me)) return fail({ text: t("mw.res.inMempool") });
@@ -198,7 +217,7 @@ export function ReserveScreen() {
     setPhase({ k: "working", step: "template" });
     for (let round = 0; round < 2; round++) {
       const a = await net().createReserve(t1CreateBody(p.plan, me.pub), { priority: "user" });
-      if (!a.ok) return fail({ problem: a.problem });
+      if (!a.ok) return refused(a.problem, "erg");
       let payload;
       try { payload = parseReservePayload(a.value); } catch (e) {
         if (e instanceof TrackerRefusal) return fail({ problem: localProblem("refused", e.reason) });
@@ -237,6 +256,7 @@ export function ReserveScreen() {
     R.t1Gate(me.pub, denom).put(g.value);
     if (g.value.k !== "none") return fail({ text: t(T1_REFUSED[g.value.k]) });
     if (await vault.journal.activeT1(me.pub, denom)) return fail({ text: t("mw.res.hasT1") });
+    if (vault.journal.reopenBlocked(me.pub, denom)) return fail({ text: t("mw.err.reopenBlocked") });
     const mem = await net().mempool(me.address, { priority: "user" });
     if (!mem.ok) return fail({ problem: mem.problem });
     if (mempoolCreatesReserve(mem.value, me, denom)) return fail({ text: t("mw.res.inMempool") });
@@ -256,7 +276,7 @@ export function ReserveScreen() {
     setPhase({ k: "working", step: "template" });
     for (let round = 0; round < 2; round++) {
       const a = await net().createReserve(tokenT1CreateBody(p.plan, me.pub), { priority: "user" });
-      if (!a.ok) return fail({ problem: a.problem });
+      if (!a.ok) return refused(a.problem, denom);
       let payload;
       try { payload = parseReservePayload(a.value); } catch (e) {
         if (e instanceof TrackerRefusal) return fail({ problem: localProblem("refused", e.reason) });
@@ -278,6 +298,13 @@ export function ReserveScreen() {
     const c = checkTokenReserveCreation(tx, p.plan.inputs, { owner: me.pub, token: tok, amount: p.plan.amount, ergValue: p.plan.ergValue, fee, height: tip, cap });
     if (!c.ok) return fail({ text: t("mw.res.checkFailed"), rule: `${c.rule}: ${c.message}` });
     setPhase({ k: "treview", plan: p.plan, fee, tx, txId: computeTxId(tx), tip });
+  }
+
+  /** The tracker refused the template. Its N9 refusal (409 reserve_reopen_blocked) is remembered in the journal, so the
+   *  screen stops offering a reserve of this key in this denomination (A1); nothing was signed either way. */
+  async function refused(problem: Problem, d: Denomination) {
+    if (problem.kind === "reopen-blocked" && me) await vault.journal.markReopenBlocked(me.pub, d).catch(() => undefined);
+    fail({ problem });
   }
 
   function offerCombine(usable: ErgoBox[]) {
@@ -349,6 +376,13 @@ export function ReserveScreen() {
             </Callout>
           )}
           {onChainOnly && !t1 && <Callout tone="calm" title={t("mw.res.chainT")}>{t("mw.res.hasReserveChain")}</Callout>}
+          {incomplete && !t1 && (
+            <Callout tone="calm" title={t("mw.res.incompleteT")}>
+              <p>{t("mw.res.hasIncomplete")}</p>
+              {incomplete.length > 0 && <p className="t-small mw-dim">{t("mw.res.incompleteN", { n: incomplete.length })}</p>}
+            </Callout>
+          )}
+          {reopen && !reserve && !unproven && !unchecked && !onChainOnly && !incomplete && !t1 && <ReopenBlocked />}
           {t1 && <T1Progress entry={t1} denom={denom} />}
           {actions.map((e) => (
             <Card key={e.id} title={t(`mw.kind.${e.kind}`)}>
@@ -362,7 +396,7 @@ export function ReserveScreen() {
             </Card>
           )}
           {!gateKnown && !t1 && !combineEntry && <p className="t-small mw-dim">{t("mw.top.loading")}</p>}
-          {gateKnown && !reserve && !unproven && !unchecked && !onChainOnly && !t1 && !combineEntry && (
+          {gateKnown && !reserve && !unproven && !unchecked && !onChainOnly && !incomplete && !reopen && !t1 && !combineEntry && (
             <Gate vault={vault} state={state} unlocked why={t("mw.res.unlockWhy")}>
               <Card title={token ? t("mw.dn.createT", { sym: token.symbol }) : t("mw.res.createT")}>
                 {phase.k === "treview" ? (
@@ -377,6 +411,7 @@ export function ReserveScreen() {
                       sum={{ label: t("mw.res.rowSpent", { n: phase.plan.inputs.length }), value: <span><Erg nano={phase.plan.inputs.reduce((s, b) => s + b.value, 0n)} /><TokensAfter tokens={mergedTokens(phase.plan.inputs)} /></span> }}
                       extra={<p className="t-small">{t("mw.dn.reviewChecks", { sym: phase.plan.token.symbol })}</p>} />
                     <Callout tone="policy">{t("mw.dn.boxErg", { erg: ergText(phase.plan.ergValue), sym: phase.plan.token.symbol })}</Callout>
+                    <RentNote box={outputBoxes(phase.tx, phase.txId)[0]} denom={denom} tip={phase.tip} fresh />
                     <Callout tone="policy">{t("mw.res.lock")}</Callout>
                     <Field label={t("mw.pay.passAgain")} help={t("mw.res.passWhy")} error={passWrong ? t("mw.pay.passWrong") : undefined}>
                       <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />
@@ -394,6 +429,7 @@ export function ReserveScreen() {
                       ]}
                       sum={{ label: t("mw.res.rowSpent", { n: phase.plan.inputs.length }), value: <Erg nano={phase.plan.inputs.reduce((s, b) => s + b.value, 0n)} /> }}
                       extra={<p className="t-small">{t("mw.res.reviewChecks")}</p>} />
+                    <RentNote box={outputBoxes(phase.tx, phase.txId)[0]} denom={denom} tip={phase.tip} fresh />
                     <Callout tone="policy">{t("mw.res.lock")}</Callout>
                     <Field label={t("mw.pay.passAgain")} help={t("mw.res.passWhy")} error={passWrong ? t("mw.pay.passWrong") : undefined}>
                       <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />

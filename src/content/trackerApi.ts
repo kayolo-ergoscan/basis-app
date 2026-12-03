@@ -541,7 +541,7 @@ export const apiEndpoints: ApiEndpoint[] = [
     ],
     gotchas: [t("The policy check assumes you redeem the whole outstanding amount.", "Проверка политики исходит из того, что вы погашаете весь непогашенный остаток.")],
     ergoscan: [
-      t("Open, for notes this tracker has stored. Requests with `emergency: true` are refused.", "Открыт для расписок, сохранённых у этого трекера. Запросы с `emergency: true` он отклоняет."),
+      t("Closed at its public address since 3 December 2026: the front answers 404. A redemption gets the tracker's signature inside the build (`POST /redemption/build`), which the receiver signs; the wallet on this site never used this route.", "Закрыт на публичном адресе с 3 декабря 2026: фронт отвечает 404. Погашение получает подпись трекера внутри сборки (`POST /redemption/build`), которую подписывает получатель; кошелёк на этом сайте этот маршрут не использовал."),
     ],
   },
 
@@ -611,8 +611,8 @@ export const trackerApi = {
     "Примеры условные: hex-значения сокращены, суммы указаны в минимальных единицах (nanoERG для ERG).",
   ),
   noPublicTracker: t(
-    "ErgoScan's tracker on mainnet (beta) opens its public read routes and the routes that take notes and redemptions: POST /notes, POST /tracker/signature, POST /redemption/build and POST /redemption/submit. Its own rules for these four are listed under each of them. The Mainnet console on this site only reads: it signs nothing and sends nothing to the tracker. To try every call, run the reference server yourself.",
-    "Трекер ErgoScan в основной сети (бета) открывает публичные маршруты чтения и маршруты, которые принимают расписки и погашения: POST /notes, POST /tracker/signature, POST /redemption/build и POST /redemption/submit. Его собственные правила для этих четырёх указаны у каждого из них. Консоль основной сети на этом сайте только читает: она ничего не подписывает и ничего не отправляет трекеру. Чтобы попробовать все запросы, запустите эталонный сервер сами.",
+    "ErgoScan's tracker on mainnet (beta) opens its public read routes and the routes that take notes and redemptions: POST /notes, POST /redemption/build and POST /redemption/submit. Its own rules for these three are listed under each of them. The Mainnet console on this site only reads: it signs nothing and sends nothing to the tracker. To try every call, run the reference server yourself.",
+    "Трекер ErgoScan в основной сети (бета) открывает публичные маршруты чтения и маршруты, которые принимают расписки и погашения: POST /notes, POST /redemption/build и POST /redemption/submit. Его собственные правила для этих трёх указаны у каждого из них. Консоль основной сети на этом сайте только читает: она ничего не подписывает и ничего не отправляет трекеру. Чтобы попробовать все запросы, запустите эталонный сервер сами.",
   ),
   envelope: {
     title: t("Response envelope", "Конверт ответа"),

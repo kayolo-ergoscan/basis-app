@@ -86,6 +86,41 @@ describe("exit assessment (same rules as KNOWLEDGE §i.1)", () => {
   });
 });
 
+describe("a reserve's first box (round 9, A3)", () => {
+  const H0 = seed.asOf.height;
+  const base = { ownerExit: true, ownerKey: "02" + "4a".repeat(32), tree: { zero: false }, r6: "6b".repeat(32), ownNft: "9f".repeat(32), r7: 0, tracker: null, tip: H0 };
+  it("a first box with a filled tree or a refund already started: no redemption, whatever the tracker; the owner's exit stays", () => {
+    const tree = assessExit({ ...base, root: { tree: { empty: false }, r7: 0 } });
+    expect(tree).toMatchObject({ class: "refund", redeem: "no", reason: { code: "root-unclean", issue: "tree" } });
+    expect(tree.line.en).toMatch(/first box was made with a tree that was not empty/);
+    expect(tree.line.ru).toMatch(/первый бокс создан с непустым деревом/);
+    const refund = assessExit({ ...base, ownerExit: false, root: { tree: { empty: true }, r7: 5n } });
+    expect(refund).toMatchObject({ class: "locked", reason: { code: "root-unclean", issue: "refund" } });
+    expect(refund.line.en).toMatch(/refund already started/);
+    // a clean first box, or one not known: judged as before
+    expect(assessExit({ ...base, root: { tree: { empty: true }, r7: 0 } }).reason.code).toBe("tracker-unknown");
+    expect(assessExit({ ...base, root: { tree: { empty: true }, r7: null } }).reason.code).toBe("tracker-unknown");
+    expect(assessExit({ ...base, root: null }).reason.code).toBe("tracker-unknown");
+    // structural flaws of the box itself come first
+    expect(assessExit({ ...base, ownerKey: null, root: { tree: { empty: false }, r7: 0 } }).reason.code).toBe("r4-invalid");
+  });
+  it("the snapshot: every unspent reserve's first box is found along its lineage; none is judged unclean (the three whose first tree was filled fail an earlier structural check)", () => {
+    expect(obs.unspent.filter((r) => r.exit?.reason.code === "root-unclean")).toHaveLength(0);
+    for (const id of ["b9688b07", "146d8b8c", "098d19fc"]) expect(["r4-invalid", "r6-missing", "r5-invalid"]).toContain(obs.unspent.find((x) => x.id.startsWith(id))?.exit?.reason.code);
+  });
+  it("walks back from a later box to its creation: a reserve whose creation box had a filled tree is judged by it", () => {
+    const later = seed.reserves.find((r) => r.id.startsWith("7d97c01c"))!;
+    const rootId = seed.reserves.find((r) => r.id.startsWith("0b494c59"))!.id;
+    const changed = structuredClone(seed);
+    const root = changed.reserves.find((r) => r.id === rootId)!;
+    root.r5 = { ...root.r5!, empty: false };
+    const o = buildObservatory({ seed: changed, live: emptyLive(), tip: H });
+    const r = o.unspent.find((x) => x.id === later.id)!;
+    expect(r.exit).toMatchObject({ redeem: "no", reason: { code: "root-unclean", issue: "tree" } });
+    expect(o.unspent.filter((x) => x.exit?.reason.code === "root-unclean").map((x) => x.id)).toEqual([later.id]);
+  });
+});
+
 describe("which block the reserve totals stand for (home and /network label them with it)", () => {
   const listed = () => {
     const live = emptyLive();

@@ -89,7 +89,7 @@ function Strength({ pass }: { pass: string }) {
   return (
     <div className="mw-meter" aria-live="polite">
       <span className="mw-meter-bar" data-s={c.strength}><i /><i /><i /><i /></span>
-      <span className="t-small">{c.ok ? t(`mw.pass.s${c.strength}`) : t("mw.pass.short", { n: c.length })}{c.issues.filter((i) => i !== "too-short").map((i) => ` · ${t(`mw.pass.issue.${i}`)}`).join("")}</span>
+      <span className="t-small">{c.ok ? t(`mw.pass.s${c.strength}`) : c.issues.includes("too-short") ? t("mw.pass.short", { n: c.length }) : t("mw.pass.weak")}{c.issues.filter((i) => i !== "too-short" && i !== "weak").map((i) => ` · ${t(`mw.pass.issue.${i}`)}`).join("")}</span>
     </div>
   );
 }

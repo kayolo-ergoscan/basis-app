@@ -210,37 +210,43 @@ const STEPS_PER_ROUND = 8;
 
 function signCore(message: Uint8Array, signer: Signer, opts: SignOptions, trace: SignAttempt[] | null): { sig: Uint8Array; mults: number } {
   const { s, pub, secret32 } = signerParts(signer);
-  const msgHash = blake2b256(message);
-  const maxRounds = opts.maxRounds ?? 64;
-  for (let round = 0; round < maxRounds; round++) {
-    const k0 = nonceFor(secret32, msgHash, round, opts);
-    let R = G.multiply(k0);
-    for (let step = 0; step < STEPS_PER_ROUND; step++) {
-      if (step > 0) R = R.add(G);
-      const k = (k0 + BigInt(step)) % N;
-      if (k === 0n || R.equals(Point.ZERO)) continue;
-      const aPlus = R.toRawBytes(true);
-      for (let c = 0; c < 2; c++) {
-        const a = c === 0 ? aPlus : flipPrefix(aPlus);
-        const kk = c === 0 ? k : N - k;
-        const cand = c === 0 ? "+R" : "-R";
-        const e = challenge(a, message, pub);
-        if (e[0] >= 0x80) {
-          trace?.push({ round, step, candidate: cand, a: bytesToHex(a), e: bytesToHex(e), eTopBit: true, zTopBit: null, accepted: false, rejectedBy: "e-top-bit" });
-          continue;
+  // the secret's bytes feed the nonce only: wiped once the signature is made or refused (round 9, BA-06.5; the bigint
+  // itself cannot be wiped in JavaScript, the caller's own buffers are its own)
+  try {
+    const msgHash = blake2b256(message);
+    const maxRounds = opts.maxRounds ?? 64;
+    for (let round = 0; round < maxRounds; round++) {
+      const k0 = nonceFor(secret32, msgHash, round, opts);
+      let R = G.multiply(k0);
+      for (let step = 0; step < STEPS_PER_ROUND; step++) {
+        if (step > 0) R = R.add(G);
+        const k = (k0 + BigInt(step)) % N;
+        if (k === 0n || R.equals(Point.ZERO)) continue;
+        const aPlus = R.toRawBytes(true);
+        for (let c = 0; c < 2; c++) {
+          const a = c === 0 ? aPlus : flipPrefix(aPlus);
+          const kk = c === 0 ? k : N - k;
+          const cand = c === 0 ? "+R" : "-R";
+          const e = challenge(a, message, pub);
+          if (e[0] >= 0x80) {
+            trace?.push({ round, step, candidate: cand, a: bytesToHex(a), e: bytesToHex(e), eTopBit: true, zTopBit: null, accepted: false, rejectedBy: "e-top-bit" });
+            continue;
+          }
+          // e < 2^255 < n: no reduction needed, identical to the contract's view of e.
+          const z = (kk + bytesToBig(e) * s) % N;
+          if (z === 0n || z >= TWO_255) {
+            trace?.push({ round, step, candidate: cand, a: bytesToHex(a), e: bytesToHex(e), eTopBit: false, zTopBit: z !== 0n, accepted: false, rejectedBy: z === 0n ? "z-zero" : "z-top-bit" });
+            continue;
+          }
+          trace?.push({ round, step, candidate: cand, a: bytesToHex(a), e: bytesToHex(e), eTopBit: false, zTopBit: false, accepted: true });
+          return { sig: concatBytes(a, bigToBytes(z, 32)), mults: round + 1 };
         }
-        // e < 2^255 < n: no reduction needed, identical to the contract's view of e.
-        const z = (kk + bytesToBig(e) * s) % N;
-        if (z === 0n || z >= TWO_255) {
-          trace?.push({ round, step, candidate: cand, a: bytesToHex(a), e: bytesToHex(e), eTopBit: false, zTopBit: z !== 0n, accepted: false, rejectedBy: z === 0n ? "z-zero" : "z-top-bit" });
-          continue;
-        }
-        trace?.push({ round, step, candidate: cand, a: bytesToHex(a), e: bytesToHex(e), eTopBit: false, zTopBit: false, accepted: true });
-        return { sig: concatBytes(a, bigToBytes(z, 32)), mults: round + 1 };
       }
     }
+    throw new Error("could not find a contract-compatible nonce (maxRounds exhausted)");
+  } finally {
+    secret32.fill(0);
   }
-  throw new Error("could not find a contract-compatible nonce (maxRounds exhausted)");
 }
 
 /** Signs `message` (normally the 80-byte note message). Returns the 65-byte a ‖ z signature. */

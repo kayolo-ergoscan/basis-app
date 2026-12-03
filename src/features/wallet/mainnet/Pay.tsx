@@ -21,7 +21,7 @@ import {
   checkPreviousNote, coverage, laterNoteCovers, noteDenomOf, noteEntryFields, noteTimestamp, pairJournalOf, parseRequest, parseUnits, receiptLink, signNote, storedIsEntry,
   unitsInput, type CheckedPrev, type NoteReceipt, type PrevNoteRule,
 } from "@/mainnet/flows";
-import { isVaultError, noteScope, type JournalEntry, type JournalMetaValue, type MainnetVault, type NoteIntent } from "@/mainnet/vault";
+import { isPublicKeyHex, isVaultError, noteScope, type JournalEntry, type JournalMetaValue, type MainnetVault, type NoteIntent } from "@/mainnet/vault";
 import { localProblem, type Problem } from "@/mainnet/net";
 import { QrCode } from "../lib/qr";
 import { useMw } from "./ctx";
@@ -154,7 +154,7 @@ export function PayScreen() {
   const [phase, setPhase] = useDenomPhase<Phase>(denom, { k: "edit" }, () => setAmountText(""));
   const res = useResource(me ? R.reservesOf(me.pub) : null, { everyMs: 120_000, enabled: state.backedUp });
   const ks = useResource(me ? R.keyStatus(me.pub) : null, { everyMs: 120_000, enabled: state.backedUp });
-  const key = parseKeyInput(toText);
+  const key = parseKeyInput(toText, isPublicKeyHex);
   const add = parseUnits(amountText, denomDecimals(denom));
   const toErr = toText.trim() && !key.ok ? t(`mw.pay.to.${key.reason}`) : key.ok && me && key.key === me.pub ? t("mw.pay.to.self") : null;
   // the key's reserves in this denomination only (an ERG reserve never backs a SigUSD note)

@@ -36,6 +36,9 @@ export type VaultErrorCode =
   | "bad-input"
   /** A reserve creation (T1) of this key is already in the journal and not failed or abandoned (detail.id). */
   | "t1-exists"
+  /** A new reserve of a key and denomination whose earlier reserve paid notes (N9, detail.denom): the new reserve would
+   *  start with an empty tree (R5), so those notes could be redeemed from it a second time. */
+  | "reopen-blocked"
   | "not-found"
   | "bad-transition"
   /** Wiping the journal was asked while some of its entries are still open. */

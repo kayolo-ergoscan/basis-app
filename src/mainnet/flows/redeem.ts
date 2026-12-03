@@ -39,6 +39,17 @@ export function noteView(n: StoredNote): NoteView {
   };
 }
 
+/**
+ * What a key still owes one receiver on its newest note (round 9, BA-06.6): the larger of the journal's signed total and
+ * the tracker's (a later note may come from another device) less what the pair has redeemed, never below 0. null while
+ * the tracker's pair is not read (the screen then shows the signed total, said as such).
+ */
+export function owedOnNote(signedTotal: bigint, tracker: Pick<NoteView, "total" | "redeemed"> | null): bigint | null {
+  if (tracker === null) return null;
+  const total = tracker.total > signedTotal ? tracker.total : signedTotal;
+  return total > tracker.redeemed ? total - tracker.redeemed : 0n;
+}
+
 /** The miner fee a redemption pays out of the payout (the tracker builds with at most this, L1 `fee-limit`). */
 export const REDEEM_FEE = REDEEM_MAX_FEE_NANOERG;
 /** The smallest redemption: the payout must be at least one box (0.001 ERG) after the fee. */
@@ -57,6 +68,18 @@ export function tokenRedeemMax(redeemableNow: bigint, collateral: bigint, pendin
   const left = collateral - (pending > 0n ? pending : 0n);
   const room = left > 1n ? left - 1n : 0n;
   return room < redeemableNow ? { max: room, keptOne: true } : { max: redeemableNow, keptOne: false };
+}
+
+/**
+ * The most an ERG redemption can take now (round 9, BA-06.3): the note's redeemable amount, and no more than the
+ * issuer's reserve less what redemptions waiting for the chain will take (`pending`) less one box (0.001 ERG), which the
+ * reserve's output must keep. Only a cap for «All» and the prefill: with no listing of the reserve the screen keeps the
+ * note's figure, and the build check reads the reserve box itself.
+ */
+export function ergRedeemMax(redeemableNow: bigint, collateral: bigint, pending: bigint = 0n): { max: bigint; keptOne: boolean } {
+  const room = collateral - (pending > 0n ? pending : 0n) - MIN_BOX_NANOERG;
+  const r = room > 0n ? room : 0n;
+  return r < redeemableNow ? { max: r, keptOne: true } : { max: redeemableNow, keptOne: false };
 }
 
 /**
@@ -87,6 +110,18 @@ export function redeemableAmount(amount: bigint | null, v: NoteView): "ok" | "be
 /** What a redemption's journal entry keeps to submit it again after a reload: the spliced `partial_tx` (signedRaw), the
  *  build's own `unsigned_tx` text (unsignedRaw), and the four plain fields. */
 export interface RedeemRecord { signedRaw: string; unsignedRaw: string; issuer: string; recipient: string; amount: bigint; newRedeemed: bigint }
+
+/**
+ * The box ids a redemption's journal entry keeps (round 9, BA-03): every input the transaction spends, in its order (the
+ * reserve box first; a token redemption also spends the tracker's fee boxes), so that the watcher sees a conflict on any
+ * of them (spentElsewhere) and the entry does not wait as "sent" forever. Throws when the boxes read from the chain are
+ * not the transaction's inputs one for one (a mix-up there must not be recorded).
+ */
+export function redemptionInputIds(unsigned: { inputs: readonly { boxId: string }[] }, chainInputs: readonly { boxId: string }[]): string[] {
+  const ids = unsigned.inputs.map((i) => i.boxId);
+  if (ids.length === 0 || ids.length !== chainInputs.length || ids.some((id, i) => chainInputs[i].boxId !== id)) throw new Error("the boxes read from the chain are not the redemption's inputs");
+  return ids;
+}
 
 /** The `POST /redemption/submit` body rebuilt from the journal: byte for byte what `redemptionSubmitBody` wrote at
  *  signing time (the Redeem screen compares the two before it records anything). */

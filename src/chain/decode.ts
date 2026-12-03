@@ -535,6 +535,19 @@ export interface TrackerLookup {
   emptyTree?: boolean;
 }
 
+/** What the reserve's first box (the output of its creation) held: its tree and its R7 (null = absent). */
+export interface RootFacts {
+  tree: Pick<SeedAvl, "empty"> | null;
+  r7: number | bigint | null;
+}
+
+/** Whether a reserve's first box started as a reserve must (round 9, A3): the empty tree, and R7 absent or 0. */
+export function rootIssueOf(root: RootFacts): "tree" | "refund" | null {
+  if (!root.tree || !root.tree.empty) return "tree";
+  if (root.r7 !== null && BigInt(root.r7) !== 0n) return "refund";
+  return null;
+}
+
 export interface ExitInput {
   ownerExit: boolean;            // the contract has refundInit + refundComplete
   ownerKey: Hex | null;          // R4 decoded (null = malformed)
@@ -544,6 +557,8 @@ export interface ExitInput {
   r7: number | bigint | null;    // refund start height (null = absent)
   tracker: TrackerLookup | null; // where the R6 NFT is now (null = unknown)
   tip: number;
+  /** The reserve's first box, when its lineage is known (round 9, A3); absent or null: not known, not judged. */
+  root?: RootFacts | null;
 }
 
 /**
@@ -561,6 +576,9 @@ export function assessExit(x: ExitInput): ExitAssessment {
   if (!x.ownerKey) reason = { code: "r4-invalid" };
   else if (!x.r6) reason = { code: "r6-missing" };
   else if (!x.tree || x.tree.zero) reason = { code: "r5-invalid" };
+  // a reserve that did not start empty (A3): notes can count as paid before anyone was, and a tracker that checks the
+  // first box (ours does) does not serve it, so no redemption is built for it
+  else if (x.root && rootIssueOf(x.root)) reason = { code: "root-unclean", issue: rootIssueOf(x.root)! };
   else if (x.ownNft && x.r6 === x.ownNft) reason = { code: "tracker-own-nft", nft: x.r6 };
   else if (!t) { redeem = "checking"; reason = { code: "tracker-unknown", nft: x.r6 }; }   // not looked up yet: say so, never "no box"
   else if (t.status === "live") {
@@ -605,6 +623,10 @@ export function describeExit(a: Pick<ExitAssessment, "class" | "reason" | "refun
       case "r6-missing": return ru ? "в R6 нет NFT трекера" : "R6 names no tracker NFT";
       case "r5-invalid": return ru ? "дерево резерва (R5) не дерево или из одних нулей, доказать ничего нельзя" : "the reserve tree (R5) is missing or all zeros, so nothing can be proven";
       case "tracker-own-nft": return ru ? `R6 указывает на собственный NFT резерва ${id(r.nft)}` : `R6 points at the reserve's own NFT ${id(r.nft)}`;
+      case "root-unclean":
+        return r.issue === "tree"
+          ? (ru ? "его первый бокс создан с непустым деревом (R5): расписки могли считаться погашенными ещё до выплат, и трекер, который проверяет первый бокс (наш проверяет), такой резерв не обслуживает" : "its first box was made with a tree that was not empty (R5), so notes could count as paid before anyone was, and a tracker that checks the first box (ours does) does not serve it")
+          : (ru ? "его первый бокс создан с уже начатым возвратом (R7 не 0), и трекер, который проверяет первый бокс (наш проверяет), такой резерв не обслуживает" : "its first box was made with a refund already started (R7 not 0), and a tracker that checks the first box (ours does) does not serve it");
       case "tracker-burned": return ru ? `NFT трекера ${id(r.nft)} сожжён${r.tx ? ` (tx ${id(r.tx)})` : ""}, бокса трекера больше не будет` : `its tracker NFT ${id(r.nft)} was burned${r.tx ? ` (tx ${id(r.tx)})` : ""}, so no tracker box can exist again`;
       case "tracker-locked":
         return ru

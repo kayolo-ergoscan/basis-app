@@ -6,7 +6,7 @@ import type { JournalEntry, MainnetVault } from "@/mainnet/vault";
 import { OUR_TRACKER, type TrackedReserve } from "@/chain/ours";
 import { p2pkBox, reserveBox } from "@/mainnet/tx/testkit";
 import { TOKEN_RESERVE_TREE_HEX } from "@/mainnet/tx";
-import { MINTED_CHECK_MAX, forgetMinters, mintedAmong, minterOf, retireReserveOf, spentElsewhere, t1GateOf, trackedGateOf, trackedRefs } from "./data";
+import { MINTED_CHECK_MAX, forgetMinters, mintedAmong, minterOf, reserveRootOf, retireReserveOf, spentElsewhere, t1GateOf, trackedGateOf, trackedRefs } from "./data";
 import { trackedAs, trustedNft } from "@/mainnet/flows";
 import { ISSUER_A, R3_RESERVE_IN, T1 } from "@/mainnet/tx/fixtures/chain";
 import { STUCK_COMPLETION_MS, canCancel, stuckCompletion } from "./send";
@@ -87,11 +87,12 @@ describe("a refused or unseen completion (review 1, item 3)", () => {
 describe("retiring the T1 after a completed refund (review 2, coordinator's decision)", () => {
   const NFT = "9f".repeat(32);
   const t1 = { id: "t1", kind: "t1", state: "final", inputs: [NFT] } as unknown as JournalEntry;
-  const done = { kind: "refund-end", state: "final", inclusionHeight: 1_000, meta: { nft: NFT } } as unknown as JournalEntry;
+  const done = { kind: "refund-end", state: "final", inclusionHeight: 1_000, meta: { nft: NFT, redeemed: false }, inputs: [] } as unknown as JournalEntry;
   const fake = (active: JournalEntry | null) => {
     const retired: string[] = [];
-    const vault = { journal: { activeT1: async () => active, retireT1: async (id: string) => { retired.push(id); return active!; } } } as unknown as Pick<MainnetVault, "journal">;
-    return { vault, retired };
+    const flags: (boolean | undefined)[] = [];
+    const vault = { journal: { activeT1: async () => active, retireT1: async (id: string, o?: { redeemed?: boolean }) => { retired.push(id); flags.push(o?.redeemed); return active!; } } } as unknown as Pick<MainnetVault, "journal">;
+    return { vault, retired, flags };
   };
   const p2pk = reserveBox(`02${"4a".repeat(32)}`, 1n, { nft: NFT, tree: `0008cd02${"4a".repeat(32)}` });
   const inReserve = reserveBox(`02${"4a".repeat(32)}`, 1n, { nft: NFT });
@@ -113,7 +114,7 @@ describe("retiring the T1 after a completed refund (review 2, coordinator's deci
     const askedIn: string[] = [];
     const retired: string[] = [];
     const vault = { journal: { activeT1: async (_p: string, d?: string) => { askedIn.push(d ?? "erg"); return d === SIG ? t1 : null; }, retireT1: async (x: string) => { retired.push(x); return t1; } } } as unknown as Pick<MainnetVault, "journal">;
-    const tokenDone = { ...done, meta: { nft: NFT, denom: SIG } } as unknown as JournalEntry;
+    const tokenDone = { ...done, meta: { nft: NFT, denom: SIG, redeemed: false } } as unknown as JournalEntry;
     const inTokenReserve = reserveBox(`02${"4a".repeat(32)}`, 2_000_000n, { tree: TOKEN_RESERVE_TREE_HEX, tokens: [{ tokenId: NFT, amount: 1n }, { tokenId: SIG.slice(6), amount: 5n }] });
     expect(await retireReserveOf(vault, "02", tokenDone, 2_000, holder(inTokenReserve))).toBe(false);
     expect(await retireReserveOf(vault, "02", tokenDone, 2_000, holder(p2pk))).toBe(true);
@@ -122,6 +123,30 @@ describe("retiring the T1 after a completed refund (review 2, coordinator's deci
     // the same completion without its denomination asks the ERG T1, which is not there
     expect(await retireReserveOf(vault, "02", done, 2_000, holder(p2pk))).toBe(false);
   });
+  it("round 9 (A1, N9): retires with whether the reserve paid notes, from the completion's meta or, for one signed before, from the box it spent", async () => {
+    const a = fake(t1);
+    expect(await retireReserveOf(a.vault, "02", { ...done, meta: { nft: NFT, redeemed: true } } as unknown as JournalEntry, 2_000, holder(p2pk))).toBe(true);
+    expect(a.flags).toEqual([true]);
+    // no meta.redeemed: the reserve box the completion spent (inputs[0]) tells it by its tree
+    const paid = reserveBox(`02${"4a".repeat(32)}`, 1_000_000_000n, { nft: NFT, r5: R3_RESERVE_IN.registers[1] });
+    const unpaid = reserveBox(`02${"4a".repeat(32)}`, 1_000_000_000n, { nft: NFT });
+    const read = (b: ChainBox["box"]) => async () => ({ ok: true as const, value: { text: "", box: b, spentBy: "ee".repeat(32) } });
+    const old = (b: ChainBox["box"]) => ({ ...done, meta: { nft: NFT }, inputs: [b.boxId] }) as unknown as JournalEntry;
+    const b = fake(t1);
+    expect(await retireReserveOf(b.vault, "02", old(paid), 2_000, holder(p2pk), read(paid))).toBe(true);
+    expect(await retireReserveOf(b.vault, "02", old(unpaid), 2_000, holder(p2pk), read(unpaid))).toBe(true);
+    expect(b.flags).toEqual([true, false]);
+    // that box unread, not hashing to its id, or holding another NFT: not retired now (asked again next block)
+    const c = fake(t1);
+    const down = async () => ({ ok: false as const, problem: { kind: "network" as const, status: null, reason: "", retryInMs: null, txId: null } });
+    expect(await retireReserveOf(c.vault, "02", old(paid), 2_000, holder(p2pk), down)).toBe(false);
+    expect(await retireReserveOf(c.vault, "02", old(paid), 2_000, holder(p2pk), read({ ...paid, value: paid.value + 1n }))).toBe(false);
+    const other = reserveBox(`02${"4a".repeat(32)}`, 1_000_000_000n, { nft: "8a".repeat(32) });
+    expect(await retireReserveOf(c.vault, "02", old(other), 2_000, holder(p2pk), read(other))).toBe(false);
+    expect(await retireReserveOf(c.vault, "02", { ...done, meta: { nft: NFT } } as unknown as JournalEntry, 2_000, holder(p2pk), read(paid))).toBe(false);
+    expect(c.retired).toEqual([]);
+  });
+
   it("never for a completion of another reserve, a failed read, or a T1 that is not final", async () => {
     expect(await retireReserveOf(fake(t1).vault, "02", { ...done, meta: { nft: "8a".repeat(32) } } as JournalEntry, 2_000, holder(p2pk))).toBe(false);
     expect(await retireReserveOf(fake(t1).vault, "02", done, 2_000, async () => ({ ok: false as const, problem: { kind: "network" as const, status: null, reason: "", retryInMs: null, txId: null } }))).toBe(false);
@@ -279,12 +304,84 @@ describe("the tracker's reserves as reserve NFTs (review 2: the tracker names bo
     expect(await mintedAmong([at(planted), at(planted)], OWNER, reader(minted))).toEqual({ ok: true, value: { k: "none" } });
     expect(await mintedAmong([at(planted), at(real)], OWNER, reader(minted))).toEqual({ ok: true, value: { k: "mine" } });
     expect(await mintedAmong([at(theirs)], OWNER, reader(minted))).toEqual({ ok: true, value: { k: "none" } });
-    // a flood of planted boxes, each minted from one of the attacker's boxes: 10 read, none counts
+    // a flood of planted boxes, each minted from one of the attacker's boxes: MINTED_CHECK_MAX read per call, and the
+    // rest is "incomplete", never "none" (round 9, BA-04); asked again, it goes on past what it learnt
     const mints = Array.from({ length: 40 }, (_, i) => p2pkBox(ATTACKER, 1_000_000n, { transactionId: "c4".repeat(32), index: i }));
     const flood = mints.map((m) => at(reserveBox(OWNER, 1_000_000_000n, { nft: m.boxId })));
     const asked: string[] = [];
-    expect(await mintedAmong(flood, OWNER, reader(Object.fromEntries(mints.map((m) => [m.boxId, m])), asked))).toEqual({ ok: true, value: { k: "none" } });
+    const known = reader(Object.fromEntries(mints.map((m) => [m.boxId, m])), asked);
+    expect(MINTED_CHECK_MAX).toBe(25);
+    expect(await mintedAmong(flood, OWNER, known)).toEqual({ ok: true, value: { k: "incomplete", boxes: flood.slice(MINTED_CHECK_MAX).map((b) => b.box.boxId) } });
     expect(asked.length).toBe(MINTED_CHECK_MAX);
+    expect(await mintedAmong(flood, OWNER, known)).toEqual({ ok: true, value: { k: "none" } });
+    expect(asked.length).toBe(40);
+    // the key's own reserve hidden behind the flood: not "none" before it is reached, "mine" once it is
+    forgetMinters();
+    const hidden = [...flood, at(real)];
+    const all = reader({ ...Object.fromEntries(mints.map((m) => [m.boxId, m])), ...minted });
+    expect(await mintedAmong(hidden, OWNER, all)).toMatchObject({ ok: true, value: { k: "incomplete" } });
+    expect(await mintedAmong(hidden, OWNER, all)).toEqual({ ok: true, value: { k: "mine" } });
+  });
+
+  it("T1 creation (round 9, BA-04): a listing the wallet did not read to its end, or boxes it did not check, never clear the gate", async () => {
+    const at = (b: typeof real) => ({ box: b, height: 1 });
+    const world = (boxes: { box: typeof real; height: number }[], complete: boolean, box = reader(minted)) => ({
+      reservesOf: async () => ({ ok: true as const, value: [] }),
+      reservesOnChain: async () => ({ ok: true as const, value: { boxes, complete } }),
+      box,
+    }) as unknown as Parameters<typeof t1GateOf>[2];
+    expect(await t1GateOf(OWNER, undefined, world([at(planted)], true))).toEqual({ ok: true, value: { k: "none" } });
+    expect(await t1GateOf(OWNER, undefined, world([at(planted)], false))).toEqual({ ok: true, value: { k: "incomplete-chain", boxes: [] } });
+    // an own reserve found in what was read still says so
+    expect(await t1GateOf(OWNER, undefined, world([at(planted), at(real)], false))).toEqual({ ok: true, value: { k: "chain" } });
+    forgetMinters();
+    const mints = Array.from({ length: MINTED_CHECK_MAX + 2 }, (_, i) => p2pkBox(ATTACKER, 1_000_000n, { transactionId: "c5".repeat(32), index: i }));
+    const flood = mints.map((m) => at(reserveBox(OWNER, 1_000_000_000n, { nft: m.boxId })));
+    expect(await t1GateOf(OWNER, undefined, world(flood, true, reader(Object.fromEntries(mints.map((m) => [m.boxId, m])))))).toEqual({ ok: true, value: { k: "incomplete-chain", boxes: flood.slice(MINTED_CHECK_MAX).map((b) => b.box.boxId) } });
+  });
+
+  it("round 9 (A3): a tracked reserve is genuine only when its first box started as a reserve must; the wallet reads that box itself", async () => {
+    // the minting box, spent by the transaction that made the reserve's first box
+    const MINT_TX = "c1".repeat(32);
+    const spentMint = (b: ChainBox["box"], tx: string | null) => async (id: string) =>
+      id === b.boxId ? { ok: true as const, value: { text: "", box: b, spentBy: tx } } : id === real.boxId ? { ok: true as const, value: { text: "", box: real, spentBy: null } } : { ok: false as const, problem: { kind: "not-found" as const, status: 404, reason: "", retryInMs: null, txId: null } };
+    const outs = (first: ChainBox["box"] | null) => async (tx: string) => ({ ok: true as const, value: tx === MINT_TX && first ? [first] : null });
+    const clean = reserveBox(OWNER, 1_000_000_000n, { nft: NFT, transactionId: MINT_TX });
+    const filled = reserveBox(OWNER, 1_000_000_000n, { nft: NFT, transactionId: MINT_TX, r5: R3_RESERVE_IN.registers[1] });
+    const refunding = reserveBox(OWNER, 1_000_000_000n, { nft: NFT, transactionId: MINT_TX, r7: 1_000n });
+    expect(await trackedRefs([entry(real.boxId)], spentMint(M_OWNER, MINT_TX), outs(clean))).toEqual({ ok: true, value: [{ box: real.boxId, owner: OWNER, nft: NFT, token: null, genuine: true }] });
+    forgetMinters();
+    expect(await trackedRefs([entry(real.boxId)], spentMint(M_OWNER, MINT_TX), outs(filled))).toMatchObject({ ok: true, value: [{ genuine: false }] });
+    forgetMinters();
+    expect(await trackedRefs([entry(real.boxId)], spentMint(M_OWNER, MINT_TX), outs(refunding))).toMatchObject({ ok: true, value: [{ genuine: false }] });
+    // the minting transaction not in a block on /v1 yet, or the minting box not spent yet: unknown (null), not remembered
+    forgetMinters();
+    expect(await trackedRefs([entry(real.boxId)], spentMint(M_OWNER, MINT_TX), outs(null))).toMatchObject({ ok: true, value: [{ genuine: null }] });
+    expect(await trackedRefs([entry(real.boxId)], spentMint(M_OWNER, MINT_TX), outs(clean))).toMatchObject({ ok: true, value: [{ genuine: true }] });
+    forgetMinters();
+    expect(await reserveRootOf(NFT, "erg", { box: spentMint(M_OWNER, null), txOutputs: outs(clean) })).toEqual({ ok: true, value: null });
+    // a transaction without the NFT in its outputs is a problem, not an answer
+    forgetMinters();
+    expect(await reserveRootOf(NFT, "erg", { box: spentMint(M_OWNER, MINT_TX), txOutputs: async () => ({ ok: true as const, value: [planted] }) })).toMatchObject({ ok: false, problem: { kind: "shape" } });
+    // an answer is remembered for the tab: one read of each
+    forgetMinters();
+    let reads = 0;
+    const counted = async (tx: string) => { reads++; return outs(filled)(tx); };
+    expect(await reserveRootOf(NFT, "erg", { box: spentMint(M_OWNER, MINT_TX), txOutputs: counted })).toMatchObject({ ok: true, value: { k: "unclean", rule: "root-tree" } });
+    expect(await reserveRootOf(NFT, "erg", { box: spentMint(M_OWNER, MINT_TX), txOutputs: counted })).toMatchObject({ ok: true, value: { k: "unclean", rule: "root-tree" } });
+    expect(reads).toBe(1);
+    // the gate: an own-looking reserve whose first box was filled is not "own"; it blocks a T1 as "unproven"
+    forgetMinters();
+    const gateWorld = { reservesOf: async () => ({ ok: true as const, value: [entry(real.boxId)] }), box: spentMint(M_OWNER, MINT_TX), txOutputs: outs(filled) };
+    expect(await trackedGateOf(OWNER, undefined, gateWorld)).toEqual({ ok: true, value: { k: "unproven", rs: [entry(real.boxId)] } });
+  });
+
+  it("the live-shaped reserve's first box is the T1's output 0, as a reserve must start (A3)", async () => {
+    const nft = R3_RESERVE_IN.tokens[0].tokenId;
+    const first = T1.v1.inputs[0] as unknown as ChainBox["box"];
+    const box = async (id: string) => id === nft ? { ok: true as const, value: { text: "", box: first, spentBy: T1.v1.id } } : { ok: false as const, problem: { kind: "not-found" as const, status: 404, reason: "", retryInMs: null, txId: null } };
+    const txOutputs = async (tx: string) => ({ ok: true as const, value: tx === T1.v1.id ? (T1.v1.outputs as unknown as ChainBox["box"][]) : null });
+    expect(await reserveRootOf(nft, "erg", { box, txOutputs })).toEqual({ ok: true, value: { k: "clean" } });
   });
 
   it("T1 creation (wallet-t3 LOW-4): a box at the key whose minting box /v1 does not have yet may be the key's own: unchecked, it stops a T1", async () => {

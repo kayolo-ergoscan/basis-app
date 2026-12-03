@@ -7,5 +7,6 @@ export * from "./notes";
 export * from "./receipt";
 export * from "./redeem";
 export * from "./reserveops";
+export * from "./rent";
 export * from "./track";
 export * from "./watch";

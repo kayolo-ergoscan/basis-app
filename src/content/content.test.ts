@@ -438,7 +438,7 @@ describe("modules", () => {
       "POST /reserves/create",
     ]);
     expect(ids(C.clients.refused).map(route)).toEqual([
-      "POST /redemption/build", "POST /redeem", "POST /redemption/prepare", "GET /tracker/proof",
+      "POST /redemption/build", "POST /redeem", "POST /redemption/prepare", "POST /tracker/signature", "GET /tracker/proof",
       "GET /notes/issuer/{pk}", "GET /notes/recipient/{pk}",
       "GET /events",
     ]);

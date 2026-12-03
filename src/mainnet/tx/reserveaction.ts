@@ -36,9 +36,9 @@
 import { bytesToHex, hexToBytes } from "../../protocol/bytes";
 import { isValidPublicKey } from "../../protocol/keys";
 import { decodeRegister, encodeAvlTree } from "../../protocol/registerCodec";
-import { encodeLong } from "../../protocol/registers";
+import { EMPTY_AVL_DIGEST_HEX, encodeLong } from "../../protocol/registers";
 import {
-  ACTION_REFUND_COMPLETE, ACTION_REFUND_START, ACTION_TOP_UP, BROADCAST_BODY_MAX_BYTES, FEE_TREE_HEX, MINER_FEE_NANOERG, MIN_BOX_NANOERG, RESERVE_TREE_HEX,
+  ACTION_REFUND_COMPLETE, ACTION_REFUND_START, ACTION_TOP_UP, BROADCAST_BODY_MAX_BYTES, EMPTY_RESERVE_R5, FEE_TREE_HEX, MINER_FEE_NANOERG, MIN_BOX_NANOERG, R7_NO_REFUND, RESERVE_TREE_HEX,
   TRACKER_NFT, p2pkKeyOfTree, p2pkTree,
 } from "./constants";
 import { utf8Length } from "./json";
@@ -128,6 +128,42 @@ export function readReserve(box: ErgoBox, denom: Denomination = "erg"): { ok: tr
   }
   if (r6 !== `0e20${TRACKER_NFT}`) return no("tracker", "the reserve is bound to another tracker (R6), not ErgoScan's");
   return { ok: true, info: { box, owner, nft: box.tokens[0].tokenId, refundHeight, denom, token, collateral: token ? box.tokens[1].amount : box.value } };
+}
+
+/**
+ * Whether a reserve box's tree (R5) is still the empty tree: no note was ever redeemed from that reserve (every redemption
+ * inserts its pair's entry, so the digest moves). Compared by digest; R5 that is not one AvlTree is not empty.
+ */
+export function reserveTreeEmpty(box: Pick<ErgoBox, "registers">): boolean {
+  const r5 = box.registers[1];
+  if (typeof r5 !== "string") return false;
+  try {
+    const d = decodeRegister(r5);
+    return d.type === "AvlTree" && encodeAvlTree(d) === r5 && d.digest.toLowerCase() === EMPTY_AVL_DIGEST_HEX;
+  } catch {
+    return false;
+  }
+}
+
+export type ReserveRootRule = ReserveReadRule | "root-tree" | "root-refund";
+
+/**
+ * The first box of a reserve (the output of its T1) as a reserve must start (round 9, A3): all that readReserve asks,
+ * R5 exactly the empty tree the wallet's own T1 and the tracker's template write (EMPTY_RESERVE_R5: the empty digest,
+ * insert + update, 32-byte keys), and R7 absent or exactly Long 0 ("0500", nothing else that reads as 0). A first box
+ * whose tree already holds entries could mark notes as redeemed before anyone was paid; one with R7 set starts its
+ * refund clock at creation, so its owner could take the collateral back early. The tracker quarantines both (T3); the
+ * wallet does not take its word for it.
+ */
+export function checkReserveRoot(box: ErgoBox, denom: Denomination = "erg"): { ok: true; info: ReserveInfo } | { ok: false; rule: ReserveRootRule; message: string } {
+  const r = readReserve(box, denom);
+  if (!r.ok) return r;
+  if (box.registers[1] !== EMPTY_RESERVE_R5) {
+    return { ok: false, rule: "root-tree", message: reserveTreeEmpty(box) ? "the reserve's first box has an empty tree with other flags or key length than a reserve takes" : "the reserve's first box already holds entries in its tree (R5): notes could be marked as redeemed before anyone was paid" };
+  }
+  const r7 = box.registers[3];
+  if (r7 !== undefined && r7 !== R7_NO_REFUND) return { ok: false, rule: "root-refund", message: "the reserve's first box already has a refund height (R7): its refund clock started at creation" };
+  return r;
 }
 
 /** readReserve in the box's own denomination (its tree and tokens tell it): for display and for signing, never as the

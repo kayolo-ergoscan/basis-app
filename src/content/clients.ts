@@ -149,10 +149,10 @@ export const clients = {
     {
       id: "redemption",
       title: t("Redemption", "Погашение"),
-      endpoints: ["redemption-build", "redeem", "redemption-prepare", "tracker-proof"],
+      endpoints: ["redemption-build", "redeem", "redemption-prepare", "tracker-signature", "tracker-proof"],
       text: t(
-        "ErgoScan's tracker requires the receiver to sign the build request (`basis-build-v1`). These programs do not sign it, so `POST /redemption/build` returns error 400. `/redeem`, `/redemption/prepare` and `/tracker/proof` are closed at its public address.",
-        "Трекер ErgoScan требует, чтобы получатель подписал запрос на сборку (`basis-build-v1`). Эти программы его не подписывают, поэтому `POST /redemption/build` возвращает ошибку 400. `/redeem`, `/redemption/prepare` и `/tracker/proof` на его публичном адресе закрыты.",
+        "ErgoScan's tracker requires the receiver to sign the build request (`basis-build-v1`). These programs do not sign it, so `POST /redemption/build` returns error 400. `/redeem`, `/redemption/prepare`, `/tracker/signature` and `/tracker/proof` are closed at its public address.",
+        "Трекер ErgoScan требует, чтобы получатель подписал запрос на сборку (`basis-build-v1`). Эти программы его не подписывают, поэтому `POST /redemption/build` возвращает ошибку 400. `/redeem`, `/redemption/prepare`, `/tracker/signature` и `/tracker/proof` на его публичном адресе закрыты.",
       ),
     },
     {

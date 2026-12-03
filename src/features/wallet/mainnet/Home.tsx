@@ -13,7 +13,7 @@ import { Link } from "react-router-dom";
 import { useT } from "@/app/lang";
 import { Callout, Card, Icon, Key, KeySeal, Lamp, Tag, int, short, HouseLights } from "@/ui";
 import {
-  WATCH_POLLED, balanceOf, blocksToDays, checkPreviousNote, noteView, reserveLife, reserveTag, spendable, tokenBalanceOf, watchedDenoms,
+  WATCH_POLLED, balanceOf, blocksToDays, checkPreviousNote, firstRedeemable, noteView, owedOnNote, receiptIn, redeemLinkOf, reserveLife, reserveTag, spendable, tokenBalanceOf, watchedDenoms,
   type NoteView, type WatchedIssuer,
 } from "@/mainnet/flows";
 import { blocksNewT1In, isOpenState, type JournalEntry } from "@/mainnet/vault";
@@ -21,7 +21,7 @@ import { REFUND_PERIOD_BLOCKS, RESERVE_TOKENS, denomOfToken, parseStoredNote, ty
 import { useMw } from "./ctx";
 import { R, inFlightOf, net, useResource, useUnspent, useWatchList } from "./data";
 import { Erg, ProblemText, ReserveTag, ergText } from "./ui";
-import { Amt, amtText, denomQuery, entryDenom } from "./denom";
+import { Amt, UNKNOWN_DENOM, amtText, denomQuery, entryDenom } from "./denom";
 import { amountOf, newestNotes } from "./Activity";
 
 /** How long a refund runs once started: the contract's period, in days (43 200 blocks ≈ 60 days). */
@@ -108,13 +108,32 @@ function noteTotal(e: JournalEntry): bigint {
 
 const Dot = ({ icon }: { icon: string }) => <span className="mw-hrow-dot"><Icon name={icon} size={15} /></span>;
 
-/** A watched payer: what they owe you on their newest note (total less what was redeemed), checked over their
- *  signature exactly as on Receive (money P2-5: never the tracker's figure on trust). `onFigure` gives the ERG figure
- *  to the summary line: the amount, 0n when there is none to count, null while it is still being read. */
-function OwedRow({ w, me, polled, onFigure }: { w: WatchedIssuer; me: string; polled: boolean; onFigure: (pk: string, v: bigint | null) => void }) {
+/** A watched payer in every denomination they are watched in (round 9, BA-02: a token note shows on the home too, and
+ *  its row leads to Redeem in that token). Like Receive, a denomination with no note and no receipt is left out when
+ *  there are several; when that is all of them, one line says so. */
+function OwedIssuer({ w, me, polled, onFigure, onRedeemable }: { w: WatchedIssuer; me: string; polled: boolean; onFigure: (pk: string, v: bigint | null) => void; onRedeemable: (pk: string, d: Denomination, can: boolean) => void }) {
   const t = useT();
   const ds = watchedDenoms(w);
-  const denom: Denomination = ds.includes("erg") ? "erg" : ds[0] ?? "erg";
+  const [quiet, setQuiet] = useState<ReadonlySet<Denomination>>(() => new Set());
+  const onQuiet = useCallback((d: Denomination, q: boolean) => setQuiet((s) => (s.has(d) === q ? s : q ? new Set([...s, d]) : new Set([...s].filter((x) => x !== d)))), []);
+  const allQuiet = ds.length > 1 && ds.every((d) => quiet.has(d));
+  return (
+    <>
+      {ds.map((d) => <OwedRow key={d} w={w} me={me} denom={d} polled={polled} titled={ds.length > 1} onFigure={onFigure} onRedeemable={onRedeemable} onQuiet={onQuiet} />)}
+      {allQuiet && <HRow mark={<KeySeal pk={w.pk} size="sm" />} title={w.name ?? <span className="mono">{short(w.pk, 6, 4)}</span>} sub={t("mw.home.in.none")} value="—" />}
+    </>
+  );
+}
+
+/** A watched payer in one denomination: what they owe you on their newest note (total less what was redeemed), checked
+ *  over their signature exactly as on Receive (money P2-5: never the tracker's figure on trust). `onFigure` gives the
+ *  ERG figure to the summary line (the ERG row only): the amount, 0n when there is none to count, null while it is
+ *  still being read. `onRedeemable`: whether this pair can be redeemed now (the «Redeem» key leads to the first one). */
+function OwedRow({ w, me, denom, polled, titled, onFigure, onRedeemable, onQuiet }: {
+  w: WatchedIssuer; me: string; denom: Denomination; polled: boolean; titled: boolean;
+  onFigure: (pk: string, v: bigint | null) => void; onRedeemable: (pk: string, d: Denomination, can: boolean) => void; onQuiet: (d: Denomination, quiet: boolean) => void;
+}) {
+  const t = useT();
   const pair = useResource(R.pair(w.pk, me, denom), { everyMs: 120_000, enabled: polled });
   let v: NoteView | null = null;
   let bad = false;
@@ -127,15 +146,48 @@ function OwedRow({ w, me, polled, onFigure }: { w: WatchedIssuer; me: string; po
   }
   const none = pair.at !== null && pair.value === null && !pair.problem;
   const reading = polled && !v && !none && !bad && !pair.problem;
-  const fig = denom !== "erg" ? 0n : v ? v.outstanding : reading ? null : 0n;
-  useEffect(() => { onFigure(w.pk, fig); }, [onFigure, w.pk, fig]);
-  useEffect(() => () => onFigure(w.pk, 0n), [onFigure, w.pk]);
+  const erg = denom === "erg";
+  const fig = v ? v.outstanding : reading ? null : 0n;
+  useEffect(() => { if (erg) onFigure(w.pk, fig); }, [onFigure, w.pk, fig, erg]);
+  useEffect(() => () => { if (erg) onFigure(w.pk, 0n); }, [onFigure, w.pk, erg]);
+  const can = !!v && v.redeemableNow > 0n;
+  useEffect(() => { onRedeemable(w.pk, denom, can); }, [onRedeemable, w.pk, denom, can]);
+  useEffect(() => () => onRedeemable(w.pk, denom, false), [onRedeemable, w.pk, denom]);
+  const quiet = titled && !receiptIn(w, denom) && (none || !polled);
+  useEffect(() => { onQuiet(denom, quiet); }, [onQuiet, denom, quiet]);
+  if (quiet) return null;
   const sub = v
     ? `${t(`mw.home.in.${v.stage}`)}${v.redeemableNow > 0n ? ` · ${t("mw.home.in.can", { amount: amtText(v.redeemableNow, denom) })}` : ""}`
     : none ? t("mw.home.in.none") : bad ? t("mw.home.in.bad") : !polled ? t("mw.home.in.notPolled") : pair.problem ? t("mw.home.stale") : t("mw.recv.reading");
   return (
-    <HRow mark={<KeySeal pk={w.pk} size="sm" />} title={w.name ?? <span className="mono">{short(w.pk, 6, 4)}</span>} sub={sub}
+    <HRow mark={<KeySeal pk={w.pk} size="sm" />} title={w.name ?? <span className="mono">{short(w.pk, 6, 4)}</span>} sub={sub} to={can ? redeemLinkOf(w.pk, denom) : undefined}
       value={v ? <Amt raw={v.outstanding} denom={denom} tone={v.redeemableNow > 0n ? "up" : undefined} /> : "—"} />
+  );
+}
+
+/** One receiver of this key's notes (round 9, BA-06.6): what is still owed on the newest note, its total less what the
+ *  pair has redeemed (the tracker's pair, checked over this key's own signature), not the signed total; while that is
+ *  not read (or past the polled rows), the signed total, said as such. */
+function OweRow({ e, me, polled }: { e: JournalEntry; me: string; polled: boolean }) {
+  const t = useT();
+  const to = String(e.meta.to ?? "");
+  const d = entryDenom(e);
+  const denom: Denomination | null = d === UNKNOWN_DENOM ? null : d;
+  const pair = useResource(polled && denom ? R.pair(me, to, denom) : null, { everyMs: 120_000, enabled: polled });
+  let v: NoteView | null = null;
+  if (pair.value && denom) {
+    try {
+      const n = parseStoredNote(pair.value);
+      if (checkPreviousNote(n, { issuer: me, recipient: to, accepted: 0n, serverNowMs: net().clock.now(), ...(denom === "erg" ? {} : { denomination: denom }) }).ok) v = noteView(n);
+    } catch { v = null; }
+  }
+  const total = noteTotal(e);
+  const owed = owedOnNote(total, v);
+  const base = `${t("mw.kind.note").toLowerCase()} · ${t(`mw.note.st.${e.state}`)}`;
+  const sub = owed === null ? `${base} · ${t("mw.home.oweSigned")}` : v && v.redeemed > 0n ? `${base} · ${t("mw.home.oweRedeemed", { amount: amtText(v.redeemed, denom ?? "erg") })}` : base;
+  return (
+    <HRow mark={<KeySeal pk={to} size="sm" />} title={<span className="mono">{short(to, 6, 4)}</span>} sub={sub}
+      value={<Amt raw={owed ?? total} denom={d} />} />
   );
 }
 
@@ -200,8 +252,15 @@ export function HomeScreen() {
   const onFigure = useCallback((pk: string, v: bigint | null) => setOwedBy((m) => (m[pk] === v ? m : { ...m, [pk]: v })), []);
   const polledPks = watch.slice(0, WATCH_POLLED).map((w) => w.pk);
   const owedSum = polledPks.some((pk) => owedBy[pk] === undefined || owedBy[pk] === null) ? null : polledPks.reduce((s, pk) => s + (owedBy[pk] ?? 0n), 0n);
-  const canRedeem = Object.values(owedBy).some((v) => v !== null && v > 0n);
   const shownOwed = watch.slice(0, WATCH_POLLED);
+  // which pairs can be redeemed now, in any denomination (BA-02): «Redeem» lights and leads to the first of them
+  const [redeemable, setRedeemable] = useState<ReadonlySet<string>>(() => new Set());
+  const onRedeemable = useCallback((pk: string, d: Denomination, can: boolean) => setRedeemable((s) => {
+    const k = `${pk}|${d}`;
+    return s.has(k) === can ? s : can ? new Set([...s, k]) : new Set([...s].filter((x) => x !== k));
+  }), []);
+  const redeemFirst = firstRedeemable(shownOwed, (pk, d) => redeemable.has(`${pk}|${d}`));
+  const canRedeem = redeemFirst !== null;
 
   // one lit action: Pay once there is a reserve to pay from (and no refund running); else «Redeem to Ergo» in gold when
   // a payer's note can be redeemed now; else Receive
@@ -235,7 +294,7 @@ export function HomeScreen() {
         <nav className="mw-home-keys" aria-label={t("mw.home.actsAria")}>
           <Key variant={lead === "pay" ? "primary" : "default"} tall icon="pay" to="/wallet/mainnet/pay">{t("mw.nav.pay")}</Key>
           <Key variant={lead === "receive" ? "primary" : "default"} tall icon="request" to="/wallet/mainnet/receive">{t("mw.nav.receive")}</Key>
-          <Key variant={lead === "redeem" ? "metal" : "default"} tall icon="redeem" to="/wallet/mainnet/redeem">{t("mw.home.redeem")}</Key>
+          <Key variant={lead === "redeem" ? "metal" : "default"} tall icon="redeem" to={redeemFirst ? redeemLinkOf(redeemFirst.pk, redeemFirst.denom) : "/wallet/mainnet/redeem"}>{t("mw.home.redeem")}</Key>
         </nav>
         <div className="mw-bal-more">
           <Key size="sm" variant="quiet" icon="in" to="/wallet/mainnet/fund">{t("mw.home.fund")}</Key>
@@ -258,17 +317,14 @@ export function HomeScreen() {
             </div>
           ) : (
             <>
-              <ul className="mw-hrows">{shownOwed.map((w, i) => <OwedRow key={w.pk} w={w} me={me!.pub} polled={i < WATCH_POLLED} onFigure={onFigure} />)}</ul>
+              <ul className="mw-hrows">{shownOwed.map((w, i) => <OwedIssuer key={w.pk} w={w} me={me!.pub} polled={i < WATCH_POLLED} onFigure={onFigure} onRedeemable={onRedeemable} />)}</ul>
               <Key size="sm" variant="quiet" to="/wallet/mainnet/receive">{watch.length > shownOwed.length ? t("mw.home.owedMore", { n: watch.length - shownOwed.length }) : `${t("mw.recv.mineT")} →`}</Key>
             </>
           )}
         </Card>
         <Card title={t("mw.home.q.owe")} className="mw-debts">
           <ul className="mw-hrows">
-            {owing.map((e) => (
-              <HRow key={e.id} mark={<KeySeal pk={String(e.meta.to ?? "")} size="sm" />} title={<span className="mono">{short(String(e.meta.to ?? ""), 6, 4)}</span>}
-                sub={`${t("mw.kind.note").toLowerCase()} · ${t(`mw.note.st.${e.state}`)}`} value={<Amt raw={noteTotal(e)} denom={entryDenom(e)} />} />
-            ))}
+            {owing.map((e, i) => <OweRow key={e.id} e={e} me={me!.pub} polled={i < WATCH_POLLED} />)}
             {reserve ? (
               <HRow mark={<Dot icon="coin" />} title={t("mw.home.resRow", { amount: ergText(reserve.collateral) })}
                 sub={life?.kind === "refund"

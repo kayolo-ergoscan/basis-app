@@ -262,7 +262,10 @@ export type ExitReason =
   | { code: "tracker-unknown"; nft: Hex }
   | { code: "r6-missing" }
   | { code: "r5-invalid" }
-  | { code: "r4-invalid" };
+  | { code: "r4-invalid" }
+  /** the reserve's first box (made by its creation) did not start as a reserve must (round 9, A3): its tree (R5) not
+   *  the empty tree, or a refund height (R7) already set */
+  | { code: "root-unclean"; issue: "tree" | "refund" };
 
 export interface EmergencyClock {
   boxHeight: number;             // creationHeight of the tracker box

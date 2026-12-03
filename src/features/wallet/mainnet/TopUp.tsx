@@ -14,7 +14,7 @@ import { AmountInput, Callout, Card, Field, Key, KeySeal, Switch, Tag, TextInput
 import { ContractXray } from "@/viz";
 import {
   MINER_FEE_NANOERG, MIN_BOX_NANOERG, RESERVE_DEFAULT_CAP_NANOERG, RESERVE_HARD_CAP_NANOERG, TOKEN_RESERVE_TREE_HEX, TOP_UP_MIN_NANOERG, checkReserveAction, checkReserveActionContract, computeTxId,
-  denomDecimals, denomSymbol, loadContractAvl, mergedTokens, p2pkAddress, readReserve, reserveAddress, reserveDenomOfBox, tokenIdOf, tokenReserveAddress, type Denomination, type ErgoBox, type L2Result, type ReserveInfo, type UnsignedTx,
+  denomDecimals, denomSymbol, loadContractAvl, mergedTokens, outputBoxes, p2pkAddress, readReserve, reserveAddress, reserveDenomOfBox, tokenIdOf, tokenReserveAddress, type Denomination, type ErgoBox, type L2Result, type ReserveInfo, type UnsignedTx,
 } from "@/mainnet/tx";
 import {
   isBroadcastLimit, linkTarget, mempoolSpending, namedUnproven, ownReserve, parseUnits, planTokenTopUp, planTopUp, spendable, tokenBalanceOf, topUpMax, trackedAs, trustedNft, unitsInput,
@@ -29,6 +29,7 @@ import { EntryProgress, send, signReserve } from "./send";
 import { BackLink, ChainLink, Erg, FlowSteps, OtherBoxesNote, OwnReserveRefusal, ProblemText, TxReview, ergText, trustText, useVaultError } from "./ui";
 import { Gate } from "./gate";
 import { Amt, DenomSwitch, NotServed, TokensAfter, amtText, backToKey, denomQuery, entryAmtText, entryDenom, tokenOf, useDenom, useDenomPhase, useServed } from "./denom";
+import { RentNote } from "./rent";
 
 type Phase =
   | { k: "edit"; notice?: string }
@@ -339,6 +340,8 @@ function TopUpForm() {
                         {xray && phase.l2.eval && <ContractXray evaluation={phase.l2.eval} mode="compact" title={t("mw.top.xrayT")} />}
                       </>} />
                     {isOwn && <Callout tone="policy">{t("mw.res.lock")}</Callout>}
+                    {/* the new reserve box: a top-up starts its storage-rent clock again (round 9) */}
+                    <RentNote box={outputBoxes(phase.tx, phase.txId)[0]} denom={denom} tip={phase.tip} fresh />
                     <Field label={t("mw.pay.passAgain")} help={t("mw.top.passWhy")} error={passWrong ? t("mw.pay.passWrong") : undefined}>
                       <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />
                     </Field>

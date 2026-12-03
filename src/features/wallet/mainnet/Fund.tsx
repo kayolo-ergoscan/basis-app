@@ -12,6 +12,7 @@ import { useMw } from "./ctx";
 import { R, inFlightOf, useResource, useUnspent } from "./data";
 import { ChainLink, Erg, ProblemText, Steps, TimeHint, ergText } from "./ui";
 import { Gate } from "./gate";
+import { FundTokensHint } from "./denom";
 
 /** The fee allowance the Fund screen asks for on top of the reserve (design §6.7: "T1: 0.0011 ERG"). */
 export const T1_FEE_ALLOWANCE = 1_100_000n;
@@ -49,7 +50,7 @@ export function FundScreen() {
                   <div className="mono mw-break mw-addr">{me.address}</div>
                   <div className="mw-actions"><CopyButton value={me.address} label={t("mw.fund.copy")} /></div>
                   <p className="t-small">{t("mw.fund.own")}</p>
-                  <p className="t-small mw-dim">{t("mw.dn.fundTokens")}</p>
+                  <FundTokensHint />
                 </div>
               </div>
             </Card>

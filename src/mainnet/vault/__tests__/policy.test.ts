@@ -4,6 +4,7 @@
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { bytesToHex } from "@noble/hashes/utils";
 import { describe, expect, it } from "vitest";
+import { isPublicKeyHex } from "../keys";
 import { FEE_TREE_HEX, RESERVE_TREE_HEX, TRACKER_NFT, p2pkTree } from "../../tx/constants";
 import { p2pkAddress } from "../../tx/address";
 import { signP2pkTransaction } from "../../tx/p2pk";
@@ -232,6 +233,10 @@ describe("mainnet vault: the passphrase rules", () => {
     expect(await code(v.signToJournal("note", noteFn(to, 1n * ERG, T0 + 1n).fn, { note: intent(to, 1n * ERG, reserve, real) }))).toBe("bad-input");
     expect(await code(v.signToJournal("note", noteFn(to, 1n, T0).fn))).toBe("bad-input");
     expect(await code(v.signToJournal("note", noteFn(ME, 1n, T0).fn, { note: intent(ME, 1n, reserve) }))).toBe("bad-input");
+    // a recipient that matches the pattern but is no point of the curve (round 9, A6): no one could ever redeem it
+    const offCurve = (() => { for (let i = 1; ; i++) { const k = `02${i.toString(16).padStart(64, "0")}`; if (!isPublicKeyHex(k)) return k; } })();
+    expect(() => v.notePolicy(intent(offCurve, 1n, reserve))).toThrow();
+    expect(await code(v.signToJournal("note", noteFn(to, 1n, T0).fn, { note: intent(offCurve, 1n, reserve) }))).toBe("bad-input");
     // the callback signs something else than it declared: dropped, nothing recorded
     expect(await code(v.signToJournal("note", noteFn(to, 2n * ERG, T0 + 1n).fn, { note: intent(to, 1n * ERG + 1n, reserve, real) }))).toBe("bad-input");
     expect(await code(v.signToJournal("note", noteFn(randomPub(), 1n * ERG + 1n, T0 + 1n).fn, { note: intent(to, 1n * ERG + 1n, reserve, real) }))).toBe("bad-input");

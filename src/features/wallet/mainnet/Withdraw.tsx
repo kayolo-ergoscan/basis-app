@@ -35,6 +35,7 @@ export function WithdrawScreen() {
   const [toText, setToText] = useState("");
   const [amountText, setAmountText] = useState("");
   const [pass, setPass] = useState("");
+  const [passWrong, setPassWrong] = useState(false);
   const [denom, setDenom] = useDenom();
   // ?d= changed under the screen (a link): back to the form, the amount cleared (second review LOW-5)
   const [phase, setPhase] = useDenomPhase<Phase>(denom, { k: "edit" }, () => setAmountText(""));
@@ -80,6 +81,7 @@ export function WithdrawScreen() {
 
   async function sign() {
     if (phase.k !== "review" || !me) return;
+    const review = phase;
     const { tx, inputs, to, sent, tip } = phase;
     setPhase({ k: "working" });
     try {
@@ -88,7 +90,10 @@ export function WithdrawScreen() {
       setPass("");
       setPhase(r.problem ? { k: "error", problem: r.problem, signed: true } : { k: "done", id: r.entry.id });
     } catch (e) {
-      setPhase({ k: "error", text: isBroadcastLimit(e) ? t("mw.wd.tooMany") : isVaultError(e, "wrong-passphrase") ? t("mw.pay.passWrong") : verr(e) });
+      // a wrong passphrase keeps the reviewed transaction, with the error under the field (round 9, BA-06.4; as Top up,
+      // Reserve and Refund do): nothing was signed
+      if (isVaultError(e, "wrong-passphrase")) { setPassWrong(true); return setPhase(review); }
+      setPhase({ k: "error", text: isBroadcastLimit(e) ? t("mw.wd.tooMany") : verr(e) });
     }
   }
 
@@ -131,8 +136,8 @@ export function WithdrawScreen() {
                     <code className="mono mw-break">{phase.to}</code>
                     <span className="t-small mw-dim">{t("mw.wd.destCheck")}</span>
                   </div>
-                  <Field label={t("mw.pay.passAgain")} help={t("mw.wd.passWhy")}>
-                    <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
+                  <Field label={t("mw.pay.passAgain")} help={t("mw.wd.passWhy")} error={passWrong ? t("mw.pay.passWrong") : undefined}>
+                    <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />
                   </Field>
                   <Key variant="primary" hold block disabled={!pass} onAct={() => void sign()}>{t("mw.wd.hold", { amount: amtText(phase.sent, phase.denom) })}</Key>
                   <Key variant="quiet" onClick={() => setPhase({ k: "edit" })}>{t("mw.cancel")}</Key>

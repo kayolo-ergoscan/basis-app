@@ -102,6 +102,59 @@ describe("mainnet journal", () => {
     v.close();
   });
 
+  it("N9 (round 9, A1): after a reserve that paid notes, no new T1 of that key and denomination; one without redemptions reopens", async () => {
+    const b = new FakeBrowser();
+    const v = await openTab(b);
+    const me = randomPub();
+    const SIG = `token:${"5a".repeat(32)}`;
+    const t1 = (id: string, meta?: Record<string, string>) => tx(me, id, { kind: "t1", ...(meta ? { meta } : {}) });
+    const finalT1 = async (id: string, meta?: Record<string, string>) => {
+      const e = await v.journal.record(t1(id, meta));
+      return v.journal.update(e.id, { state: "final", inclusionHeight: 1_922_500 });
+    };
+    // a reserve without redemptions: retired, a new one of the key opens
+    const quiet = await finalT1(hex(1));
+    expect((await v.journal.retireT1(quiet.id, { redeemed: false })).meta.redeemed).toBe(false);
+    expect(v.journal.reopenBlocked(me)).toBe(false);
+    // the next one paid notes: once it is retired, a new ERG reserve of the key is refused, in words and atomically
+    const paid = await finalT1(hex(2));
+    const r = await v.journal.retireT1(paid.id, { redeemed: true });
+    expect(r.meta.redeemed).toBe(true);
+    expect((await v.journal.retireT1(paid.id, { redeemed: false })).meta.redeemed).toBe(true); // never taken back
+    expect(v.journal.reopenBlocked(me)).toBe(true);
+    expect(v.journal.reopenBlocked(me, SIG)).toBe(false); // the tracker keeps the history per denomination
+    expect(await code(v.journal.record(t1(hex(3))))).toBe("reopen-blocked");
+    await expect(v.journal.record(t1(hex(3)))).rejects.toMatchObject({ detail: { denom: "erg", id: paid.id } });
+    expect((await v.journal.record(t1(hex(4), { denom: SIG }))).state).toBe("signed");
+    // another key is not blocked
+    expect((await v.journal.record(tx(randomPub(), hex(5), { kind: "t1" }))).state).toBe("signed");
+    // a final refund completion that spent a reserve with redemptions blocks too, before the T1 is retired
+    const other = randomPub();
+    const end = await v.journal.record(tx(other, hex(6), { kind: "refund-end", meta: { redeemed: true }, inputs: [hex(0x66)] }));
+    expect(v.journal.reopenBlocked(other)).toBe(false); // signed only: it may still fail
+    await v.journal.update(end.id, { state: "final", inclusionHeight: 1_922_600 });
+    expect(v.journal.reopenBlocked(other)).toBe(true);
+    expect(await code(v.journal.record(tx(other, hex(7), { kind: "t1" })))).toBe("reopen-blocked");
+    v.close();
+  });
+
+  it("N9: the tracker's refusal leaves a mark that every tab and a reload see (a full wipe drops it: vault.test)", async () => {
+    const b = new FakeBrowser();
+    const a = await openTab(b, "a");
+    const me = randomPub();
+    expect(a.journal.reopenBlocked(me)).toBe(false);
+    await a.journal.markReopenBlocked(me, "erg");
+    expect(a.journal.reopenBlocked(me)).toBe(true);
+    expect(a.journal.reopenBlocked(me, `token:${"5a".repeat(32)}`)).toBe(false);
+    expect(await code(a.journal.record(tx(me, hex(1), { kind: "t1" })))).toBe("reopen-blocked");
+    expect(await code(a.journal.markReopenBlocked("02ab", "erg"))).toBe("bad-input");
+    expect(await code(a.journal.markReopenBlocked(me, "usd"))).toBe("bad-input");
+    a.close();
+    const again = await openTab(b, "b");
+    expect(again.journal.reopenBlocked(me)).toBe(true);
+    again.close();
+  });
+
   it("two tabs racing to record a T1: exactly one wins", async () => {
     const b = new FakeBrowser();
     const a = await openTab(b, "a");

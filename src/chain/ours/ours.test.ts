@@ -174,6 +174,18 @@ describe("tracker client", () => {
     const broken = OUR_TRACKER.address.slice(0, -1) + (OUR_TRACKER.address.endsWith("W") ? "X" : "W");
     expect(parseKeyInput(broken)).toMatchObject({ ok: false });
   });
+
+  it("key input with the wallet's curve check (round 9, A6): the pattern alone is not a key", () => {
+    // a stand-in for the wallet's check: x = 1, 2, 3 … tried in turn; the real check is secp256k1 (vault isPublicKeyHex)
+    const offCurve = `02${"00".repeat(31)}05`;
+    const onCurve = (k: string) => k !== offCurve;
+    expect(parseKeyInput(offCurve)).toEqual({ ok: true, key: offCurve, from: "hex" }); // the tracker pages: pattern only
+    expect(parseKeyInput(offCurve, onCurve)).toEqual({ ok: false, reason: "point" });
+    expect(parseKeyInput(p2pkAddress(offCurve), onCurve)).toEqual({ ok: false, reason: "point" });
+    expect(parseKeyInput(KEY, onCurve)).toEqual({ ok: true, key: KEY, from: "hex" });
+    expect(parseKeyInput(OUR_TRACKER.address, onCurve)).toEqual({ ok: true, key: KEY, from: "address" });
+    expect(parseKeyInput("04" + "11".repeat(32), () => false)).toEqual({ ok: false, reason: "format" });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────── model

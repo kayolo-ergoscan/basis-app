@@ -19,12 +19,13 @@ import {
   type NoteReceipt, type NoteView, type WatchedIssuer,
 } from "@/mainnet/flows";
 import { parseKeyInput } from "@/chain/ours";
+import { isPublicKeyHex } from "@/mainnet/vault";
 import { QrCode } from "../lib/qr";
 import { useMw } from "./ctx";
 import { R, net, useResource, useWatchList } from "./data";
 import { ProblemText, TimeHint } from "./ui";
 import { Gate } from "./gate";
-import { Amt, DenomSwitch, amtText, useDenom, useOnDenomChange } from "./denom";
+import { Amt, DenomSwitch, FundTokensHint, amtText, useDenom, useOnDenomChange } from "./denom";
 import { LONG_LINK, MEMO_MAX, NAME_MAX, labelledRequestLink } from "./reqlink";
 import { ProjectButton } from "./Tip";
 import { InboxCard } from "./Inbox";
@@ -188,7 +189,7 @@ function AddPayerCard({ me, bare }: { me: string; bare?: boolean }) {
   const [list, update] = useWatchList(me);
   const [text, setText] = useState("");
   const [name, setName] = useState("");
-  const key = parseKeyInput(text);
+  const key = parseKeyInput(text, isPublicKeyHex);
   const self = key.ok && key.key === me;
   // already watched in every denomination; one watched from a receipt in one denomination gets the others added
   const old = key.ok ? list.find((w) => w.pk === key.key) ?? null : null;
@@ -318,7 +319,7 @@ export function ReceiveScreen() {
                         <Key size="sm" variant="quiet" icon="in" to="/wallet/mainnet/fund">{t("mw.recv.ergWatch")}</Key>
                       </div>
                       <p className="t-small">{t("mw.recv.ergB")}</p>
-                      <p className="t-small mw-dim">{t("mw.dn.fundTokens")}</p>
+                      <FundTokensHint />
                     </div>
                   )}
                 </div>

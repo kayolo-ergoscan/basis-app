@@ -85,6 +85,11 @@ export interface WalletNet {
   /** null: not in a block (yet). */
   txStatus(txId: string, o?: NetOptions): Promise<Result<TxStatus | null>>;
   /**
+   * The outputs of a transaction in a block (/v1), each read strictly and hashing to its id (an answer for another
+   * transaction, or an output that does not hash, is a problem); null when /v1 does not have it in a block.
+   */
+  txOutputs(txId: string, o?: NetOptions): Promise<Result<ErgoBox[] | null>>;
+  /**
    * The confirmed, unspent box that holds a reserve NFT now (/v1, never the tracker), under any tree: the caller reads it
    * (tx.readReserve) and refuses what it does not act on. null when no unspent box holds it (spent, refunded, unknown).
    */
@@ -95,8 +100,9 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const PK = /^0[23][0-9a-f]{64}$/;
 const UNSPENT_PAGE = 50;
 const UNSPENT_PAGES = 4;
-/** Every reserve of the contract (all owners, all trackers) is listed under its template: read at most this many pages. */
-const RESERVE_PAGES = 4;
+/** Every reserve of the contract (all owners, all trackers) is listed under its template: read at most this many pages
+ *  (500 boxes; 3 live today). A longer listing answers complete: false, and the T1 gate then refuses (round 9, BA-04). */
+export const RESERVE_PAGES = 10;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const bigOf = (v: unknown): bigint | null =>
@@ -350,6 +356,26 @@ export function createWalletNet(deps: WalletNetDeps): WalletNet {
       if (holding.length === 0) return { ok: true, value: null };
       if (!boxIdHolds(holding[0].box)) return { ok: false, problem: localProblem("shape", "the reserve box does not hash to its id") };
       return { ok: true, value: holding[0] };
+    },
+    async txOutputs(txId, o) {
+      if (!HEX64.test(txId)) return { ok: false, problem: localProblem("refused", "not a transaction id") };
+      const r = await v1Get(`/transactions/${txId}`, o);
+      if (!r.ok) return r;
+      if (r.value.status === 404) return { ok: true, value: null };
+      try {
+        const node = parseJson(r.value.text);
+        const id = member(node, "id");
+        if (!id || id.kind !== "string" || id.value.toLowerCase() !== txId) return { ok: false, problem: localProblem("shape", "the chain answered for another transaction") };
+        const h = member(node, "inclusionHeight");
+        if (!h || h.kind !== "number") return { ok: true, value: null };
+        const outs = member(node, "outputs");
+        if (!outs || outs.kind !== "array") return { ok: false, problem: localProblem("shape", "the transaction has no outputs") };
+        const boxes = outs.items.map((it) => boxFromV1(it, "output"));
+        if (boxes.some((b) => b.transactionId !== txId || !boxIdHolds(b))) return { ok: false, problem: localProblem("shape", "an output does not hash to its id or names another transaction") };
+        return { ok: true, value: boxes };
+      } catch (e) {
+        return { ok: false, problem: localProblem("shape", e instanceof Error ? e.message : String(e)) };
+      }
     },
     async txStatus(txId, o) {
       if (!HEX64.test(txId)) return { ok: false, problem: localProblem("refused", "not a transaction id") };

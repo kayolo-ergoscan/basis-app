@@ -238,11 +238,13 @@ export function OwnReserveRefusal({ own }: { own: Exclude<OwnReserve, { ok: true
 /** Reserve-tree boxes at the key that are not its reserve: ignored for signing, listed so nobody is surprised. */
 export function OtherBoxesNote({ own }: { own: Extract<OwnReserve, { ok: true }> }) {
   const t = useT();
-  if (own.others.length === 0) return null;
+  const partial = own.othersComplete === false;
+  if (own.others.length === 0 && !partial) return null;
   return (
     <Callout tone="policy" title={t("mw.trust.othersT")}>
-      {t("mw.trust.others", { nft: `${own.nft.slice(0, 8)}…` })}
-      <BoxList boxes={own.others} />
+      {own.others.length > 0 && t("mw.trust.others", { nft: `${own.nft.slice(0, 8)}…` })}
+      {own.others.length > 0 && <BoxList boxes={own.others} />}
+      {partial && <p className="t-small">{t("mw.trust.othersPartial", { nft: `${own.nft.slice(0, 8)}…` })}</p>}
     </Callout>
   );
 }

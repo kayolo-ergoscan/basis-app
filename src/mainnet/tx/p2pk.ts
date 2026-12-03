@@ -360,6 +360,8 @@ export function checkWithdraw(tx: UnsignedTx, inputs: readonly ErgoBox[], want: 
     tx.inputs.forEach((inp, i) => {
       if (inp.boxId !== inputs[i].boxId || inp.extension.length !== 0 || inputs[i].ergoTree !== owner || !boxIdHolds(inputs[i])) refuse("inputs", `input ${i} is not an owner box with a verified id`);
     });
+    // one box twice would count its ERG twice in the totals (round 9, BA-06.1; the network refuses it anyway)
+    if (new Set(tx.inputs.map((i) => i.boxId)).size !== tx.inputs.length) refuse("inputs", "a box is spent twice");
     const outs = tx.outputs;
     if (outs.length !== 2 && outs.length !== 3) refuse("outputs", `${outs.length} outputs; a withdrawal has [destination, change?, fee]`);
     const [d, change, fee] = outs.length === 3 ? [outs[0], outs[1], outs[2]] : [outs[0], null, outs[1]];

@@ -1,11 +1,18 @@
-// Passphrase rules: NFKC, at least 12 code points. The strength is only a hint for the UI (codes, no texts); the
-// length is the only hard rule. Nothing here keeps or logs the passphrase.
+// Passphrase rules: NFKC, at least 12 code points, and (round 9, A4) not easy to guess: a rough estimate of at least
+// MIN_PASSPHRASE_BITS bits, after what a guesser tries first (one character over and over, a block repeated, a keyboard
+// or alphabet run, a common password inside). The grade is a hint for the UI (codes, no texts). The rule applies to a
+// new passphrase only (a new key, a key imported under a new passphrase): a key already in this browser, or in a backup
+// file, opens with the passphrase it has. Nothing here keeps or logs the passphrase.
 import { MIN_PASSPHRASE_LENGTH } from "./constants";
 
-export type PassphraseIssue = "too-short" | "one-kind" | "repeats" | "sequence" | "common";
+export type PassphraseIssue = "too-short" | "weak" | "one-kind" | "repeats" | "sequence" | "common";
+
+/** The estimate a new passphrase must reach (the grade "fair" and up): 12 random lowercase letters and a space give
+ *  57, twelve characters of one block or a common password with a few digits do not. */
+export const MIN_PASSPHRASE_BITS = 50;
 
 export interface PassphraseCheck {
-  /** Meets the minimum length. */
+  /** Meets the minimum length and is not too easy to guess ("weak"). */
   ok: boolean;
   /** Code points after NFKC normalisation. */
   length: number;
@@ -23,7 +30,23 @@ const COMMON = [
   "password", "passw0rd", "qwerty", "123456", "111111", "letmein", "iloveyou", "admin", "welcome", "monkey", "dragon",
   "football", "sunshine", "princess", "trustno1", "abc123", "secret", "bitcoin", "crypto", "wallet", "ergo", "basis",
   "mainnet", "пароль", "йцукен", "qwertz", "azerty",
+  // round 9 (A4): more of the first guesses (words of 5 letters and more, so plain phrases are not caught by accident)
+  "123123", "121212", "654321", "000000", "1q2w3e", "zaq12wsx", "asdfgh", "zxcvbn", "master", "shadow", "superman",
+  "batman", "starwars", "freedom", "whatever", "summer", "winter", "hunter", "killer", "michael", "charlie", "jordan",
+  "access", "login", "changeme", "default", "satoshi", "nakamoto", "ethereum", "солнышко", "любовь", "привет",
 ];
+
+/** The shortest block the whole passphrase repeats at least twice, the last time maybe cut short (its length when it
+ *  repeats none): "ab12ab12ab12" → 4, "abcabcabcab" → 3. */
+function periodOf(chars: readonly string[]): number {
+  const n = chars.length;
+  for (let p = 1; p <= n / 2; p++) {
+    let same = true;
+    for (let i = p; i < n && same; i++) same = chars[i] === chars[i - p];
+    if (same) return p;
+  }
+  return n;
+}
 const SEQUENCES = ["abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfghjklzxcvbnm", "01234567890", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "йцукенгшщзхъфывапролджэячсмитьбю"];
 
 function hasSequence(p: string): boolean {
@@ -54,9 +77,12 @@ export function checkPassphrase(input: string): PassphraseCheck {
   const pool = (kinds.lower ? 26 : 0) + (kinds.upper ? 26 : 0) + (kinds.digit ? 10 : 0) + (kinds.space ? 1 : 0) + (kinds.symbol ? 33 : 0) + (kinds.letter ? 33 : 0) + (kinds.other ? 100 : 0);
   let bits = length * Math.log2(Math.max(pool, 2));
   if (Object.values(kinds).filter(Boolean).length <= 1 && length > 0) issues.push("one-kind");
-  if (length > 0 && new Set(chars).size < Math.max(4, length / 3)) {
+  const period = periodOf(chars);
+  if (length > 0 && (new Set(chars).size < Math.max(4, length / 3) || period < length)) {
     issues.push("repeats");
     bits *= 0.5;
+    // a block said over and over is worth that block (and a little for how many times)
+    if (period < length) bits = Math.min(bits, period * Math.log2(Math.max(pool, 2)) + Math.log2(length / period));
   }
   if (hasSequence(p)) {
     issues.push("sequence");
@@ -67,7 +93,9 @@ export function checkPassphrase(input: string): PassphraseCheck {
     issues.push("common");
     bits *= 0.7;
   }
-  const ok = length >= MIN_PASSPHRASE_LENGTH;
-  const strength: PassphraseCheck["strength"] = !ok ? 0 : bits < 50 ? 1 : bits < 70 ? 2 : bits < 90 ? 3 : 4;
+  const long = length >= MIN_PASSPHRASE_LENGTH;
+  if (long && bits < MIN_PASSPHRASE_BITS) issues.push("weak");
+  const ok = long && bits >= MIN_PASSPHRASE_BITS;
+  const strength: PassphraseCheck["strength"] = !long ? 0 : bits < MIN_PASSPHRASE_BITS ? 1 : bits < 70 ? 2 : bits < 90 ? 3 : 4;
   return { ok, length, strength, issues };
 }

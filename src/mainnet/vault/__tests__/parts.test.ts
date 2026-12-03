@@ -8,7 +8,7 @@ import { fromB64, holdsSecret, sameBytes, toB64, wipe } from "../bytes";
 import { BACKUP_FORMAT, KDF_MAX_ITERATIONS, KEY_FORMAT } from "../constants";
 import { isVaultError } from "../errors";
 import { isPublicKeyHex, randomSecret, secretFromHex } from "../keys";
-import { checkPassphrase, normalizePassphrase } from "../passphrase";
+import { MIN_PASSPHRASE_BITS, checkPassphrase, normalizePassphrase } from "../passphrase";
 import { addressOf, backupAad, extrasAad, keyAad, parseKeyRecord } from "../record";
 import { b64, randomPub } from "./helpers";
 
@@ -139,7 +139,8 @@ describe("passphrases", () => {
   it("needs 12 code points after NFKC; the strength is a hint only", () => {
     expect(checkPassphrase("eleven char")).toMatchObject({ ok: false, length: 11, strength: 0, issues: expect.arrayContaining(["too-short"]) });
     expect(checkPassphrase("twelve chars")).toMatchObject({ ok: true, length: 12 });
-    expect(checkPassphrase("😀".repeat(12))).toMatchObject({ ok: true, length: 12, issues: expect.arrayContaining(["repeats"]) });
+    // long enough but one character over and over: refused since round 9 (A4)
+    expect(checkPassphrase("😀".repeat(12))).toMatchObject({ ok: false, length: 12, strength: 1, issues: expect.arrayContaining(["repeats", "weak"]) });
     expect(checkPassphrase("ﬁ".repeat(6)).length).toBe(12); // the "fi" ligature is two letters after NFKC
     expect(normalizePassphrase("ﬁ")).toBe("fi");
     expect(normalizePassphrase("café")).toBe("café");
@@ -155,6 +156,23 @@ describe("passphrases", () => {
     const strong = checkPassphrase("Velvet-otter 42 sings Loudly!").strength;
     expect(strong).toBeGreaterThan(weak);
     expect(strong).toBe(4);
+  });
+
+  it("round 9 (A4): a new passphrase must not be easy to guess, whatever its length", () => {
+    expect(MIN_PASSPHRASE_BITS).toBe(50);
+    // what a guesser tries first: one character, a block repeated, a run, a common password with digits
+    for (const p of ["aaaaaaaaaaaa", "😀".repeat(12), "ab12ab12ab12", "xyzxyzxyzxyz", "abcdefghijkl", "123456789012", "password1234", "Password1234!", "qwertyqwerty", "monkey dragon", "letmein12345", "horse horse horse "]) {
+      const c = checkPassphrase(p);
+      expect([p, c.ok]).toEqual([p, false]);
+      expect(c.issues).toContain("weak");
+      expect(c.strength).toBe(1);
+    }
+    // a few unrelated words, or a mixed phrase, pass; the length floor is unchanged
+    for (const p of ["twelve chars", "correct horse battery staple", "a different passphrase entirely", "café au lait, s'il vous plaît", "Velvet-otter 42 sings Loudly!", "лунный кот пьёт чай", "k7#Pq2!vX9@m"]) {
+      expect([p, checkPassphrase(p).ok]).toEqual([p, true]);
+      expect(checkPassphrase(p).issues).not.toContain("weak");
+    }
+    expect(checkPassphrase("short one")).toMatchObject({ ok: false, strength: 0, issues: expect.not.arrayContaining(["weak"]) });
   });
 });
 

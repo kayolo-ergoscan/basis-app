@@ -321,6 +321,8 @@ function check(build: RedemptionBuild, chain: ChainBoxes, x: RedemptionExpectati
   const haveIn = chain.inputs.map((b) => b.boxId);
   const haveData = chain.dataInputs.map((b) => b.boxId);
   if (inputIds.join() !== haveIn.join()) refuse("box-ids", `the transaction spends ${inputIds.join(", ")}, the boxes read from the chain are ${haveIn.join(", ")}`);
+  // one box twice (round 9, BA-06.1): its value and tokens would count twice in the L1 totals
+  if (new Set(inputIds).size !== inputIds.length) refuse("box-ids", "the transaction spends one box twice");
   if (unsigned.dataInputs.join() !== haveData.join()) refuse("box-ids", `the transaction reads ${unsigned.dataInputs.join(", ")}, the data boxes read from the chain are ${haveData.join(", ")}`);
   for (const b of [...chain.inputs, ...chain.dataInputs]) if (!boxIdHolds(b)) refuse("box-ids", `the chain copy of box ${b.boxId} does not hash to its id`);
   const binaries = (sent: Hex[], boxes: ErgoBox[], what: string) => {

@@ -2,7 +2,7 @@
 // the polling store, pure view model and hooks. CHAIN_API.md "Our tracker" has the routes, the cadence and the budget.
 export * from "./types";
 export {
-  createTrackerClient, trackerClient, isPubKey, normalizeKey, normalizeNft, parseKeyInput, parseState, parseReserve, parseReserves,
+  createTrackerClient, trackerClient, isPubKey, normalizeKey, normalizeNft, parseKeyInput, parseState, parseReserve, parseReserves, type KeyInputReason,
   parseKeyStatus, parseCollateralConfig, quoteBigInts, readEnvelope,
 } from "./client";
 export type { TrackerAnswer, TrackerClient, TrackerClientConfig, TrackerErrorKind, TrackerFailure, TrackerSuccess, TrackerRequestLog, RequestOptions } from "./client";

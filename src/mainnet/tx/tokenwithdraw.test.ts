@@ -49,6 +49,10 @@ describe("the token Withdraw plan", () => {
     expect(a.inputs.map((b) => b.boxId)).toEqual([adaBox.boxId, ergBox.boxId]);
     expect(a.changeTokens).toEqual([]);
     expect(checkTokenWithdraw(a.tx, a.inputs, wantOf(a))).toEqual({ ok: true });
+    // one box listed twice (round 9, BA-06.1): its ERG and tokens would count twice
+    const dupInputs = [...a.inputs, a.inputs[0]];
+    const dupTx = { ...a.tx, inputs: [...a.tx.inputs, a.tx.inputs[0]] };
+    expect(checkTokenWithdraw(dupTx, dupInputs, wantOf(a))).toMatchObject({ ok: false, rule: "inputs" });
   });
 
   it("ERG dust with no change box goes into the destination box, never to the miner", () => {

@@ -12,9 +12,11 @@ import { ISSUER_A, R3_RESERVE_IN } from "./fixtures/chain";
 import { parseJson } from "./json";
 import { nodeTxFromJson, type ErgoBox, type UnsignedTx } from "./model";
 import {
-  REFUND_PERIOD_BLOCKS, REFUND_START_AHEAD, actionVar, buildRefundComplete, buildRefundStart, buildTopUp, checkReserveAction, readReserve, refundClock,
-  signReserveAction, verifyReserveAction, type ReserveActionWant,
+  REFUND_PERIOD_BLOCKS, REFUND_START_AHEAD, actionVar, buildRefundComplete, buildRefundStart, buildTopUp, checkReserveAction, checkReserveRoot, readReserve, refundClock,
+  reserveTreeEmpty, signReserveAction, verifyReserveAction, type ReserveActionWant,
 } from "./reserveaction";
+import { T1 } from "./fixtures/chain";
+import { EMPTY_AVL_DIGEST_HEX, basisAvlRegister } from "../../protocol/registers";
 import { MAX_BOX_BYTES, computeBoxId, computeTxId, outputSizes, oversizedOutput, serializeBox } from "./serialize";
 import { p2pkBox, paddedReserveBox, reserveBox, secretBytes } from "./testkit";
 
@@ -511,5 +513,36 @@ describe("MaxBoxSize (wallet-t3 P2-1): an output over 4096 bytes is refused in L
     const r7 = BigInt(TIP + REFUND_START_AHEAD);
     const start = buildRefundStart({ reserve, owner: owner.pubHex, inputs: rich, fee: FEE, height: TIP, refundHeight: r7 });
     expect(checkReserveAction(start, [reserve, ...rich], { kind: "refund-start", signer: owner.pubHex, height: TIP, fee: FEE, refundHeight: r7 })).toMatchObject({ ok: false, rule: "box-size" });
+  });
+});
+
+describe("a reserve's first box (round 9, A3) and whether a reserve paid notes (A1)", () => {
+  const owner = keyPairFromSecret(41n).pubHex;
+  it("reserveTreeEmpty: the empty digest is empty whatever the flags; a tree with entries, or no tree, is not", () => {
+    expect(reserveTreeEmpty(reserveBox(owner, MIN_BOX_NANOERG))).toBe(true);
+    expect(reserveTreeEmpty(R3_RESERVE_IN)).toBe(false);
+    const other = basisAvlRegister(EMPTY_AVL_DIGEST_HEX).replace(/^(64[0-9a-f]{66})03/, "$101");
+    expect(other).not.toBe(basisAvlRegister(EMPTY_AVL_DIGEST_HEX));
+    expect(reserveTreeEmpty(reserveBox(owner, MIN_BOX_NANOERG, { r5: other }))).toBe(true);
+    expect(reserveTreeEmpty(reserveBox(owner, MIN_BOX_NANOERG, { r5: "0500" }))).toBe(false);
+    expect(reserveTreeEmpty({ registers: [] })).toBe(false);
+  });
+
+  it("checkReserveRoot: the live T1's output 0 starts as a reserve must; a filled tree, other tree flags or R7 set do not", () => {
+    expect(checkReserveRoot(T1.v1.outputs[0])).toMatchObject({ ok: true, info: { owner: ISSUER_A } });
+    expect(checkReserveRoot(reserveBox(owner, MIN_BOX_NANOERG))).toMatchObject({ ok: true });
+    // an older contract without R7 has nothing to start early
+    expect(checkReserveRoot(reserveBox(owner, MIN_BOX_NANOERG, { r7: null }))).toMatchObject({ ok: true });
+    const filled = checkReserveRoot(reserveBox(owner, MIN_BOX_NANOERG, { r5: R3_RESERVE_IN.registers[1] }));
+    expect(filled).toMatchObject({ ok: false, rule: "root-tree" });
+    if (!filled.ok) expect(filled.message).toMatch(/already holds entries/);
+    const flags = checkReserveRoot(reserveBox(owner, MIN_BOX_NANOERG, { r5: basisAvlRegister(EMPTY_AVL_DIGEST_HEX).replace(/^(64[0-9a-f]{66})03/, "$101") }));
+    expect(flags).toMatchObject({ ok: false, rule: "root-tree" });
+    if (!flags.ok) expect(flags.message).toMatch(/other flags/);
+    expect(checkReserveRoot(reserveBox(owner, MIN_BOX_NANOERG, { r7: 1_900_000n }))).toMatchObject({ ok: false, rule: "root-refund" });
+    // R7 that reads as 0 but is not "0500" is not 0 for the first box
+    expect(checkReserveRoot({ ...reserveBox(owner, MIN_BOX_NANOERG), registers: [`07${owner}`, basisAvlRegister(EMPTY_AVL_DIGEST_HEX), reserveBox(owner, 1n).registers[2], "050000"] })).toMatchObject({ ok: false });
+    // what readReserve refuses stays refused (another tracker)
+    expect(checkReserveRoot(reserveBox(owner, MIN_BOX_NANOERG, { r6: `0e20${"11".repeat(32)}` }))).toMatchObject({ ok: false, rule: "tracker" });
   });
 });

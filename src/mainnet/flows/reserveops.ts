@@ -187,7 +187,8 @@ export type TrustedNft =
 export type OwnReserve =
   /** `others`: reserve-tree boxes at the key (the best-effort listing) other than the reserve; ignored for signing,
    *  shown as a warning */
-  | { ok: true; box: UnspentBox; nft: string; others: UnspentBox[] }
+  | { ok: true; box: UnspentBox; nft: string; others: UnspentBox[]; /** false: the listing was longer than the wallet
+   *  reads, so there may be more (round 9, BA-04); null: no listing was read */ othersComplete?: boolean | null }
   | Exclude<TrustedNft, { ok: true }>
   /** the box holding the trusted NFT is under the reserve contract but not this key's reserve of our tracker */
   | { ok: false; why: "mismatch"; boxes: UnspentBox[]; nft: string };
@@ -218,7 +219,7 @@ export function trustedNft(o: { owner: string; t1Nft: string | null; tracked: re
  * reserve contract with R4 = this key and R6 = our tracker. The listing of reserve boxes at the key (`listing`, best
  * effort, may be incomplete or missing) only feeds the warning about other boxes: it never blocks.
  */
-export function ownReserve(o: { owner: string; trusted: TrustedNft; held: UnspentBox | null; listing: { boxes: readonly UnspentBox[] } | null; token?: string | null }): OwnReserve {
+export function ownReserve(o: { owner: string; trusted: TrustedNft; held: UnspentBox | null; listing: { boxes: readonly UnspentBox[]; complete?: boolean } | null; token?: string | null }): OwnReserve {
   if (!o.trusted.ok) return o.trusted;
   const nft = o.trusted.nft;
   const denom = denomOfId(o.token ?? null);
@@ -229,7 +230,7 @@ export function ownReserve(o: { owner: string; trusted: TrustedNft; held: Unspen
   const seen = new Set([o.held.box.boxId]);
   const others: UnspentBox[] = [];
   for (const u of o.listing?.boxes ?? []) if (!seen.has(u.box.boxId)) { seen.add(u.box.boxId); others.push(u); }
-  return { ok: true, box: o.held, nft, others };
+  return { ok: true, box: o.held, nft, others, othersComplete: o.listing === null ? null : o.listing.complete ?? true };
 }
 
 /**

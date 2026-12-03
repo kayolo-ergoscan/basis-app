@@ -63,6 +63,9 @@ describe("mainnet vault: create, lock, unlock", () => {
     const v = await openTab(b);
     expect(await code(v.create("eleven char"))).toBe("weak-passphrase");
     expect(await code(v.create("é".repeat(11)))).toBe("weak-passphrase");
+    // long enough but easy to guess (round 9, A4)
+    expect(await code(v.create("password1234"))).toBe("weak-passphrase");
+    expect(await code(v.create("ab12ab12ab12"))).toBe("weak-passphrase");
     await v.create(PASS);
     expect(await code(v.create(OTHER_PASS))).toBe("exists");
     const w = await openTab(b, "b");
@@ -492,6 +495,7 @@ describe("mainnet vault: damaged records and wipe", () => {
     const txId = "aa".repeat(32);
     const e = await v.journal.record({ kind: "withdraw", pub, txId, signedRaw: JSON.stringify({ id: txId }), inputs: ["bb".repeat(32)] });
     await v.journal.claimTimestamp(`build|${pub}`, 5);
+    await v.journal.markReopenBlocked(pub, "erg");
     expect(await code(v.wipe({ journal: true }))).toBe("journal-unresolved");
     expect(v.getState().status).toBe("unlocked"); // the failed wipe changed nothing
     expect(storedRecord(b)).toBeDefined();
@@ -505,6 +509,7 @@ describe("mainnet vault: damaged records and wipe", () => {
     await v.wipe({ journal: true });
     expect(await v.journal.list({ pub })).toEqual([]);
     expect(await v.journal.lastTimestamp(`build|${pub}`)).toBeNull();
+    expect(v.journal.reopenBlocked(pub)).toBe(false); // the tracker's reopen mark went with the key's journal
     v.close();
   });
 });
