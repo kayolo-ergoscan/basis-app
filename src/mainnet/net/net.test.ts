@@ -74,6 +74,57 @@ describe("problems", () => {
   });
 });
 
+// The tracker's round 9 answers to POST /notes, in its exact words (api.rs at 0d1e4d1: coverage_refusal,
+// waiting_redemption_of_pair + redemption_confirmer::waiting_reason, stale_new_pair_refusal, the recipient point check).
+describe("round 9 answers of POST /notes (wallet round 9b)", () => {
+  const TOKEN = "token:" + "aa".repeat(32);
+  const CAP = "(server.notes_require_full_collateral)";
+
+  it("409 coverage cap: the debt after the note and what the reserve holds, raw units, without the issuer's key", () => {
+    const cover = problemOf("notes", ans(409, env(`issuer ${ME}: this note would raise the outstanding debt in erg to 1500000000, above the 1000000000 its reserve holds ${CAP}`)))!;
+    expect(cover).toMatchObject({ kind: "note-cover", status: 409, cover: { denom: "erg", debt: 1_500_000_000n, held: 1_000_000_000n } });
+    expect(cover.reason).toBe(`this note would raise the outstanding debt in erg to 1500000000, above the 1000000000 its reserve holds ${CAP}`);
+    expect(problemOf("notes", ans(409, env(`issuer ${ME}: this note would raise the outstanding debt in ${TOKEN} to 7, and there is no reserve in that denomination ${CAP}`))))
+      .toMatchObject({ kind: "note-cover", cover: { denom: TOKEN, debt: 7n, held: null } });
+    // the same words without the setting's name, or on another route, are not this answer
+    expect(problemOf("notes", ans(409, env(`issuer ${ME}: this note would raise the outstanding debt in erg to 15, above the 10 its reserve holds`))))!.toMatchObject({ kind: "conflict" });
+    expect(problemOf("build", ans(409, env(`issuer ${ME}: this note would raise the outstanding debt in erg to 15, above the 10 its reserve holds ${CAP}`))))!.toMatchObject({ kind: "conflict" });
+  });
+
+  it("409 pair redemption pending: the tx and what the tracker waits for, from the end of a reason longer than the cut", () => {
+    const head = (denom: string) => `the note of issuer ${ME} to ${OTHER} in ${denom}: `;
+    const chain = `redemption ${TX} is waiting for the chain; try again once it is confirmed, or once it can no longer be mined (its reserve box spent by another transaction, or the tracker box it reads replaced by a confirmed commit)`;
+    for (const denom of ["erg", TOKEN]) {
+      expect((head(denom) + chain).length).toBeGreaterThan(300);
+      const p = problemOf("notes", ans(409, env(head(denom) + chain)))!;
+      expect(p).toMatchObject({ kind: "pair-pending", status: 409, txId: TX, waiting: "chain" });
+      expect(p.reason).toBe(chain); // its own part, whole: the useful end survives
+    }
+    const found = `redemption ${TX} was found on chain (it was not submitted through this tracker); the tracker applies it once it is deep enough, usually within a few minutes; try again then`;
+    const missing = `redemption ${TX} has not been seen in a mempool or on chain for 30 checks; it is released once it can no longer be mined (the tracker replaces the tracker box it reads with a commit for that), usually within a quarter of an hour; try again then`;
+    const mismatch = `redemption ${TX} is applied, but the tracker's reserve tree is out of step with the chain (digest ab… ≠ cd…); an operator has to look at it before the reserve is used again`;
+    expect(problemOf("notes", ans(409, env(head("erg") + found)))).toMatchObject({ kind: "pair-pending", waiting: "found", txId: TX });
+    expect(problemOf("notes", ans(409, env(head("erg") + missing)))).toMatchObject({ kind: "pair-pending", waiting: "missing", txId: TX });
+    expect(problemOf("notes", ans(409, env(head("erg") + mismatch)))).toMatchObject({ kind: "pair-pending", waiting: "mismatch", txId: TX });
+    // the other 409s of POST /notes stay a conflict with the tracker's reason
+    expect(problemOf("notes", ans(409, env(`the reserve ${"7".repeat(64)} of issuer ${ME} is in refund (since height 1900000); new notes are not accepted against it`))))!.toMatchObject({ kind: "conflict" });
+  });
+
+  it("400 stale first note and 400 recipient not a point", () => {
+    const stale = problemOf("notes", ans(400, env("the first note of an (issuer, recipient) pair must be signed within 600 s of the tracker's clock; timestamp 1795000000000 is 4000 s old (server.notes_new_pair_max_age_secs)")))!;
+    expect(stale).toMatchObject({ kind: "stale-first", status: 400, age: { maxSecs: 600, secs: 4000 } });
+    expect(problemOf("notes", ans(400, env("recipient_pubkey is not a valid compressed secp256k1 public key")))).toMatchObject({ kind: "not-point", status: 400 });
+    expect(problemOf("notes", ans(400, env("recipient_pubkey must be 33 bytes")))).toMatchObject({ kind: "refused" });
+    expect(problemOf("build", ans(400, env("recipient_pubkey is not a valid compressed secp256k1 public key")))).toMatchObject({ kind: "refused" });
+  });
+
+  it("400 failed_not_oldest_note on a build: not first in the queue, with the tracker's words", () => {
+    const why = "failed_not_oldest_note: reserve is distressed; only the oldest outstanding debt (first seen by this tracker at 1795000000000 ms, note timestamp 1794999990000) may redeem, the requested one was first seen at 1795000500000 ms (note timestamp 1795000400000)";
+    expect(problemOf("build", ans(400, env(why)))).toMatchObject({ kind: "not-first", status: 400, reason: why });
+    expect(problemOf("build", ans(400, env("failed_policy_violation: redemption would newly violate acceptance policy of holder 02…")))!.kind).toBe("refused");
+  });
+});
+
 function fakeNet(routes: Record<string, RawAnswer | RawAnswer[]>) {
   const calls: { route: string; o: RawOptions }[] = [];
   const raw = async (route: string, o: RawOptions = {}): Promise<RawAnswer> => {

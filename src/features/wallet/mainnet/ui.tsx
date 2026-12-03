@@ -2,15 +2,15 @@
 // step ladders and the transaction review (TxLens over the real transaction).
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useT } from "@/app/lang";
+import { useT, type TFn } from "@/app/lang";
 import { explorer } from "@/chain/links";
 import { Callout, Card, CopyButton, CoverageTag, Field, FlowTrail, Hex, HouseLights, Icon, Key, Lamp, Ledger, Num, Tag, TextInput, units, type LampState, type LedgerRow } from "@/ui";
 import { TxLens } from "@/viz";
-import { dpOf, reserveTag, type OwnReserve } from "@/mainnet/flows";
+import { dpOf, dpOfUnits, reserveTag, type OwnReserve } from "@/mainnet/flows";
 import type { TrackedReserve } from "@/chain/ours";
 import { isVaultError, type MainnetVault, type VaultState } from "@/mainnet/vault";
 import type { Problem } from "@/mainnet/net";
-import { simTxOf, type ErgoBox, type UnsignedTx } from "@/mainnet/tx";
+import { reserveTokenOf, simTxOf, type ErgoBox, type UnsignedTx } from "@/mainnet/tx";
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
 
@@ -22,6 +22,22 @@ export function Erg({ nano, sign, tone, unit = true }: { nano: bigint; sign?: "f
 /** ERG as text inside a sentence, formatted exactly like <Erg>: the kit's units() in the page language («9,545 ERG»,
  *  "9.545 ERG"). */
 export const ergText = (nano: bigint): string => `${units(nano, 9, dpOf(nano))}\u00a0ERG`;
+
+/** Raw units of a denomination the tracker named ("erg" or "token:<id>") as text: ERG like ergText, a token this
+ *  wallet knows with its symbol, any other as the bare number. */
+export const denomUnitsText = (raw: bigint, denom: string): string => {
+  if (denom === "erg") return ergText(raw);
+  const tok = reserveTokenOf(denom);
+  return tok ? `${units(raw, tok.decimals, dpOfUnits(raw, tok.decimals))} ${tok.symbol}` : raw.toString();
+};
+
+/** A span of seconds in the largest unit that keeps it a readable whole number («10 min», «3 h»). */
+function durText(t: TFn, secs: number): string {
+  if (secs < 120) return t("mw.dur.s", { n: secs });
+  if (secs < 7200) return t("mw.dur.min", { n: Math.floor(secs / 60) });
+  if (secs < 172_800) return t("mw.dur.h", { n: Math.floor(secs / 3600) });
+  return t("mw.dur.d", { n: Math.floor(secs / 86_400) });
+}
 
 /** A link to ergoscan.me for a transaction, box or address. */
 /** The reserve's tag on Home and Reserve: its coverage band, or a calm "settling" while a redemption waits for the chain. */
@@ -60,6 +76,17 @@ export function ProblemText({ p, what, reasonOnly }: { p: Problem; what?: "creat
     case "cap": text = t("mw.err.cap"); break;
     case "reopen-blocked": text = t("mw.err.reopenBlocked"); break;
     case "conflict": text = what === "note" ? t("mw.err.conflictNote") : t("mw.err.conflict"); break;
+    // round 9 answers of POST /notes: each in its own words, with the facts the tracker gave (amounts in their unit)
+    case "note-cover": {
+      const c = p.cover;
+      if (!c) text = t("mw.err.conflictNote");
+      else if (c.held === null) text = t("mw.err.coverNone", { debt: denomUnitsText(c.debt, c.denom) });
+      else text = t("mw.err.cover", { debt: denomUnitsText(c.debt, c.denom), held: denomUnitsText(c.held, c.denom), short: denomUnitsText(c.debt > c.held ? c.debt - c.held : 0n, c.denom) });
+      break;
+    }
+    case "pair-pending": text = t(`mw.err.pairPending.${p.waiting ?? "chain"}`); break;
+    case "stale-first": text = p.age ? t("mw.err.staleFirst", { max: durText(t, p.age.maxSecs), age: durText(t, p.age.secs) }) : t("mw.err.refused"); break;
+    case "not-point": text = t("mw.err.notPoint"); break;
     case "future-ts": text = t("mw.err.futureTs"); break;
     case "past-ts": text = t("mw.err.pastTs"); break;
     case "refused": text = what === "broadcast" ? t("mw.err.nodeRefused") : t("mw.err.refused"); break;
@@ -70,16 +97,20 @@ export function ProblemText({ p, what, reasonOnly }: { p: Problem; what?: "creat
     case "aborted": text = t("mw.err.aborted"); break;
     case "shape": text = t("mw.err.shape"); break;
     case "clock-skew": text = t("mw.err.clockSkew"); break;
+    case "not-first": text = t("mw.err.notFirst"); break;
     case "stale-ts": text = t("mw.err.staleTs"); break;
     case "submit-unknown": text = t("mw.err.submitUnknown"); break;
     case "not-submitted": text = t("mw.err.notSubmitted"); break;
     default: text = t("mw.err.http", { status: p.status ?? "—" });
   }
+  // the four round 9 answers above say everything the tracker's reason does (its English, with nanoERG and keys, is
+  // kept in the journal's error)
+  const own = p.kind === "note-cover" || p.kind === "pair-pending" || p.kind === "stale-first" || p.kind === "not-point";
   return (
     <span className="mw-problem">
       {text}
-      {p.reason && <span className="mw-reason">{t("mw.err.says")} <q>{p.reason}</q></span>}
-      {p.kind === "waiting-chain" && p.txId && <> <ChainLink kind="tx" id={p.txId} /></>}
+      {p.reason && !own && <span className="mw-reason">{t("mw.err.says")} <q>{p.reason}</q></span>}
+      {(p.kind === "waiting-chain" || p.kind === "pair-pending") && p.txId && <> <ChainLink kind="tx" id={p.txId} /></>}
     </span>
   );
 }

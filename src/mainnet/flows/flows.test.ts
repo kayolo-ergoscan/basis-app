@@ -15,7 +15,7 @@ import { dpOf, ergInput, ergPlain, parseErg } from "./amount";
 import { setNumberLang, units } from "../../ui/engine/money";
 import { balanceOf, checkDestination, maxWithdraw, mempoolCreatesReserve, planCancel, planCombine, planT1, planWithdraw, spendable, t1CreateBody } from "./coins";
 import {
-  PREV_NOTE_AHEAD_MS, checkPreviousNote, coverage, laterNoteCovers, noteBody, noteEntryFields, noteTimestamp, pairJournalOf, pairStateOf, reserveCoverage, reserveTag, signNote, storedIsEntry,
+  PREV_NOTE_AHEAD_MS, checkPreviousNote, coverage, laterNoteCovers, noteBody, noteEntryFields, noteTimestamp, noteVerdict, pairJournalOf, pairStateOf, reserveCoverage, reserveTag, signNote, storedIsEntry,
 } from "./notes";
 import { decodeReceipt, encodeReceipt, fragmentOf, parseRequest, receiptLink, requestLink, verifyReceipt } from "./receipt";
 import { REDEEM_MIN, ergRedeemMax, noteView, owedOnNote, payoutOf, redeemableAmount, redemptionInputIds, submitBodyOf, submitVerdict } from "./redeem";
@@ -377,6 +377,28 @@ describe("redemption submit from the journal", () => {
       expect(submitVerdict(p, 0)).toBe("unknown");
       expect(submitVerdict(p, 3)).toBe("unknown");
     }
+  });
+});
+
+describe("what a POST /notes answer means (round 9b, review MUST-1)", () => {
+  const env = (error: string) => JSON.stringify({ success: false, data: null, error });
+  const at = (status: number, text: string) => problemOf("notes", { ok: true, status, text, retryAfterMs: null, sentAt: 0, receivedAt: 1 });
+
+  it("a definite 4xx is a refusal that closes the note; no clear answer keeps it", () => {
+    expect(noteVerdict(null)).toBe("sent");
+    const refused = [
+      at(409, env(`issuer ${A}: this note would raise the outstanding debt in erg to 15, above the 10 its reserve holds (server.notes_require_full_collateral)`)),
+      at(409, env(`the note of issuer ${A} to ${B} in erg: redemption ${"5b".repeat(32)} is waiting for the chain; try again once it is confirmed`)),
+      at(409, env("issuer has no active reserve under this tracker")),
+      at(400, env("the first note of an (issuer, recipient) pair must be signed within 600 s of the tracker's clock; timestamp 1 is 900 s old (server.notes_new_pair_max_age_secs)")),
+      at(400, env("recipient_pubkey is not a valid compressed secp256k1 public key")),
+      at(400, env("Invalid signature")), at(400, env("Past timestamp")), at(400, env("Future timestamp")),
+      at(429, env(`issuer ${A} already has 50 recipients, the most this tracker accepts per issuer (server.notes_max_recipients_per_issuer = 50); notes to existing recipients are still accepted`)),
+      at(413, ""), at(404, ""), at(422, "Failed to deserialize the JSON body"), at(403, ""), localProblem("too-large"),
+    ];
+    for (const p of refused) expect([p!.kind, p!.status, noteVerdict(p)]).toEqual([p!.kind, p!.status, "refused"]);
+    const unknown = [at(429, env("slow down")), at(408, ""), at(500, env("Tracker thread unavailable")), at(502, "<html>"), at(503, ""), localProblem("timeout"), localProblem("network"), localProblem("aborted"), localProblem("shape")];
+    for (const p of unknown) expect([p!.kind, p!.status, noteVerdict(p)]).toEqual([p!.kind, p!.status, "unknown"]);
   });
 });
 

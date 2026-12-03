@@ -4,6 +4,7 @@
 // rule; when the passphrase is asked again is the vault's (vault/policy.ts).
 import { bytesToHex } from "../../protocol/bytes";
 import { TRACKER_NFT, jsonString, noteMessage, reserveTokenOf, signBasis, verifyBasis, type Denomination, type StoredNote } from "../tx";
+import type { Problem } from "../net";
 import type { JournalEntry } from "../vault";
 import type { NoteReceipt } from "./receipt";
 
@@ -172,4 +173,32 @@ export function checkPreviousNote(note: StoredNote | null, want: { issuer: strin
     return { ok: false, rule: "prev-older", message: `the tracker shows total ${note.amountCollected}, below ${want.accepted} it took from this browser` };
   }
   return { ok: true, prev: { total: note.amountCollected, redeemed: note.amountRedeemed, timestamp: note.timestamp, signature: note.signature } };
+}
+
+// ─── what a POST /notes answer means (round 9b, review MUST-1) ───────────────────────────────────
+
+/**
+ * What one `POST /notes` answer means for the recorded note it sent:
+ * - "sent": the tracker took it (2xx);
+ * - "refused": a definite 4xx: the tracker (or its front) answered and did not take it: a wrong timestamp, a refused
+ *   note (400), a conflict (409: no reserve, a refund, the coverage cap, a redemption of the pair waiting), a note cap
+ *   (429 naming it), too large (413), a closed route (404) or another 4xx. The entry is closed as failed: these bytes
+ *   are never sent again, and a new payment signs a new note (a new timestamp, the same cumulative total). Whether an
+ *   earlier attempt of the same bytes got there is for the caller to ask the pair route (settleNoteAnswer);
+ * - "unknown": no clear answer (timeout, network, stopped, 5xx, 408, the front's own 429): it may have arrived, or may
+ *   still be taken; the entry stays open and the same bytes may be sent again.
+ */
+export type NoteVerdict = "sent" | "refused" | "unknown";
+
+export function noteVerdict(problem: Problem | null): NoteVerdict {
+  if (problem === null) return "sent";
+  switch (problem.kind) {
+    case "cap": case "conflict": case "note-cover": case "pair-pending": case "refused": case "future-ts": case "past-ts":
+    case "stale-first": case "not-point": case "too-large": case "not-found":
+      return "refused";
+    case "http":
+      return problem.status !== null && problem.status >= 400 && problem.status < 500 && problem.status !== 408 && problem.status !== 429 ? "refused" : "unknown";
+    default:
+      return "unknown";
+  }
 }

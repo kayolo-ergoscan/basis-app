@@ -1,7 +1,8 @@
 // /wallet/mainnet/pay — issue or raise a note (design §6.2 "Note (pay)"): the receiver (public key or P2PK address),
 // the amount to add, the pair's current note from the tracker, checked (this key's signature, our tracker, not older than
-// what the tracker took from this browser, not dated ahead) → the new cumulative total, the coverage after it
-// (wallet policy: warn when notes exceed the reserve), hold to sign (0.7 s; the passphrase again once the notes signed
+// what the tracker took from this browser, not dated ahead) → the new cumulative total, the coverage after it (round
+// 9b: no note is signed while the notes out would exceed the reserve on chain; the tracker can refuse those with a 409),
+// hold to sign (0.7 s; the passphrase again once the notes signed
 // since it was typed promise more than 25 % of the reserve on chain: the vault decides, vault/policy.ts), journal,
 // POST /notes, and the receipt (link and QR, data in the URL fragment). Then the tracker commits it: about 5–15
 // minutes until the receiver can redeem.
@@ -31,6 +32,7 @@ import { Gate } from "./gate";
 import { Amt, DenomSwitch, UNKNOWN_DENOM, amtText, denomQuery, entryDenom, useDenom, useDenomPhase } from "./denom";
 import { ReceiptHandoff, RequestCard, RequestWelcome, useKeepRequest } from "./request";
 import { clearPending, openRequest, pendingNow } from "./reqlink";
+import { settleNoteAnswer } from "./notepost";
 
 /** The receipt of a recorded note, rebuilt from its journal entry. */
 export function receiptOf(e: JournalEntry): NoteReceipt | null {
@@ -109,8 +111,9 @@ function NoteStatus({ e, name }: { e: JournalEntry; name: string | null }) {
 }
 
 /** reserve: the tracker's view; onChain: the value of the key's own reserve read from /v1 (ownReserveNow; the
- *  passphrase rule counts this one). */
-type Draft = { to: string; add: bigint; prev: CheckedPrev | null; reserve: TrackedReserve | null; onChain: bigint; debt: bigint; needPass?: boolean; denom: Denomination };
+ *  passphrase rule counts this one, and so does the coverage rule); proven: whether the wallet found that reserve at
+ *  all (false: onChain is 0 because it could not prove one). */
+type Draft = { to: string; add: bigint; prev: CheckedPrev | null; reserve: TrackedReserve | null; onChain: bigint; proven: boolean; debt: bigint; needPass?: boolean; denom: Denomination };
 
 /** What the note promises, as the vault checks it (vault/policy.ts): a token note names its denomination, and its
  *  total and reserve value are that token's raw units. */
@@ -230,7 +233,7 @@ export function PayScreen() {
     const onChain = !own.value.ok ? 0n : token === null ? own.value.box.box.value : own.value.box.box.tokens[1]?.tokenId === token ? own.value.box.box.tokens[1].amount : 0n;
     const ksDebt = ks.value?.denominations.find((x) => x.id === denom)?.debt ?? 0n;
     const debt = r && r.debt > ksDebt ? r.debt : ksDebt;
-    setPhase({ k: "review", d: { to: key.key, add, prev, reserve: r, onChain, debt, denom } });
+    setPhase({ k: "review", d: { to: key.key, add, prev, reserve: r, onChain, proven: own.value.ok, debt, denom } });
   }
 
   async function signAndPost(d: Draft, retry = 0): Promise<void> {
@@ -281,6 +284,15 @@ export function PayScreen() {
         return signAndPost({ ...d, prev: cp.prev }, 1);
       }
     }
+    if (pr.kind === "stale-first" && retry === 0) {
+      // round 9: the tracker takes a pair's first note only when it was signed recently by its clock. This wallet signs
+      // by the tracker's clock (the Date of its answers), so this means that reading went wrong: read it again, sign
+      // once more with it
+      await vault.journal.update(entry.id, { state: "failed", error: pr.reason || "Stale first note" });
+      net().clock.reset();
+      await net().trackerState({ priority: "user" });
+      return signAndPost(d, 1);
+    }
     if (pr.kind === "future-ts" && retry === 0) {
       await vault.journal.update(entry.id, { state: "failed", error: pr.reason || "Future timestamp" });
       // take the refused claim back (as builds do), down to the pair's newest known note, so the next one follows the
@@ -293,8 +305,8 @@ export function PayScreen() {
       await net().pendingTx({ priority: "user" });
       return signAndPost(d, 1);
     }
-    const definite = pr.kind === "cap" || pr.kind === "conflict" || pr.kind === "refused" || pr.kind === "future-ts" || pr.kind === "past-ts" || pr.kind === "too-large";
-    await vault.journal.update(entry.id, definite ? { state: "failed", error: pr.reason || pr.kind } : { error: pr.reason || pr.kind });
+    // a definite refusal closes the note (round 9b, MUST-1); no clear answer keeps it, to be sent again
+    await settleNoteAnswer(vault.journal, entry, pr, { earlier: false, pair: async () => "bad" });
     setPhase({ k: "error", problem: pr, id: entry.id });
   }
 
@@ -324,17 +336,28 @@ export function PayScreen() {
     }
     await vault.journal.markSending(e.id);
     const r = await net().postNote(e.signedRaw, { priority: "user" });
-    if (r.ok) {
-      await vault.journal.update(e.id, { state: "sent", error: null, meta: { status: "local_only" } });
-      return setPhase({ k: "done", id: e.id });
-    }
-    setPhase({ k: "error", problem: r.problem, id: e.id });
+    // round 9b (MUST-1): a definite refusal closes it, unless the pair shows that an earlier attempt got there; the next
+    // payment to this receiver then signs a new note instead of stopping at this one
+    const settled = await settleNoteAnswer(vault.journal, e, r.ok ? null : r.problem, {
+      earlier: e.sendAttempts > 0,
+      pair: async () => {
+        const again = await net().pairNote(me.pub, f.to, { priority: "user", denom: fd });
+        return again.ok ? readPair(again.value) : "bad";
+      },
+    });
+    if (settled === "sent") return setPhase({ k: "done", id: e.id });
+    setPhase({ k: "error", problem: r.ok ? localProblem("shape") : r.problem, id: e.id });
   }
 
   const d = phase.k === "review" ? phase.d : null;
   const total = d ? (d.prev?.total ?? 0n) + d.add : null;
   const debtAfter = d ? d.debt + d.add : null;
   const cov = d && debtAfter !== null ? coverage(d.onChain, debtAfter) : null;
+  // round 9b: the tracker can refuse a note that raises the debt above the reserve (server.notes_require_full_collateral,
+  // 409), and no route says whether that is on. The wallet's rule is simpler and never looser: no note is signed while
+  // the notes out after it would exceed the reserve on chain. The figures are the review's: the reserve this key's
+  // wallet proves on chain, the tracker's debt plus this payment.
+  const over = d !== null && debtAfter !== null && debtAfter > d.onChain;
   let askPass = false;
   if (d) {
     try { askPass = d.needPass === true || vault.notePolicy(intentOf(d)).passphrase; } catch { askPass = true; }
@@ -386,20 +409,33 @@ export function PayScreen() {
                   {d.onChain > 0n ? (
                     <p className="t-small">{t("mw.pay.cov", { reserve: amtText(d.onChain, d.denom), debt: amtText(debtAfter!, d.denom), pct: cov !== null ? int(Math.floor(cov)) : "—" })}</p>
                   ) : null}
-                  {debtAfter! > d.onChain && <Callout tone="alarm" title={t("mw.pay.overT")}>{t("mw.pay.overB")}</Callout>}
-                  <Callout tone="policy">{t("mw.warn.notes")}</Callout>
-                  {!toUsesBasis && (
-                    <Callout tone="alarm" title={t("mw.pay.basisT")}>
-                      <p>{t("mw.pay.basisB")}</p>
-                      <Switch checked={basisAck} onChange={setBasisAck} label={t("mw.pay.basisAck")} />
+                  {over ? (
+                    <Callout tone="alarm" title={t("mw.pay.overT")}>
+                      <p>{d.proven
+                        ? t("mw.pay.overB", { debt: amtText(debtAfter!, d.denom), reserve: amtText(d.onChain, d.denom), short: amtText(debtAfter! - d.onChain, d.denom) })
+                        : t("mw.pay.overUnproven", { debt: amtText(debtAfter!, d.denom) })}</p>
+                      {d.reserve && d.reserve.pendingRedemption > 0n && <p>{t("mw.pay.overSettling")}</p>}
+                      <div className="mw-actions">
+                        <Key size="sm" icon="coin" to={`/wallet/mainnet/${d.proven ? "topup" : "reserve"}${denomQuery(d.denom)}`}>{d.proven ? t("mw.res.topUp") : t("mw.nav.reserve")}</Key>
+                      </div>
                     </Callout>
+                  ) : (
+                    <>
+                      <Callout tone="policy">{t("mw.warn.notes")}</Callout>
+                      {!toUsesBasis && (
+                        <Callout tone="alarm" title={t("mw.pay.basisT")}>
+                          <p>{t("mw.pay.basisB")}</p>
+                          <Switch checked={basisAck} onChange={setBasisAck} label={t("mw.pay.basisAck")} />
+                        </Callout>
+                      )}
+                      {askPass && (
+                        <Field label={t("mw.pay.passAgain")} help={t("mw.pay.passWhy")}>
+                          <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
+                        </Field>
+                      )}
+                      <Key variant="primary" hold="sign" block disabled={(askPass && !pass) || (!toUsesBasis && !basisAck)} onAct={() => void signAndPost(d)}>{t("mw.pay.hold", { amount: amtText(d.add, d.denom) })}</Key>
+                    </>
                   )}
-                  {askPass && (
-                    <Field label={t("mw.pay.passAgain")} help={t("mw.pay.passWhy")}>
-                      <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
-                    </Field>
-                  )}
-                  <Key variant="primary" hold="sign" block disabled={(askPass && !pass) || (!toUsesBasis && !basisAck)} onAct={() => void signAndPost(d)}>{t("mw.pay.hold", { amount: amtText(d.add, d.denom) })}</Key>
                   <Key variant="quiet" onClick={() => setPhase({ k: "edit" })}>{t("mw.cancel")}</Key>
                 </div>
               ) : (
@@ -415,6 +451,11 @@ export function PayScreen() {
                   {phase.k === "error" && (
                     <Callout tone="alarm" title={t("mw.pay.stopT")}>
                       {phase.problem ? <ProblemText p={phase.problem} what="note" /> : phase.text}
+                      {/* refused for good (round 9b): this note is closed; a new review signs a new one */}
+                      {failedEntry && failedEntry.state === "failed" && phase.problem && <p className="t-small">{t("mw.pay.signNew")}</p>}
+                      {phase.problem?.kind === "note-cover" && (
+                        <div className="mw-actions"><Key size="sm" icon="coin" to={`/wallet/mainnet/topup${denomQuery(denom)}`}>{t("mw.res.topUp")}</Key></div>
+                      )}
                       {failedEntry && failedEntry.state === "signed" && (
                         <div className="mw-actions"><Key size="sm" onClick={() => void postAgain(failedEntry.id)}>{t("mw.pay.sendAgain")}</Key></div>
                       )}
