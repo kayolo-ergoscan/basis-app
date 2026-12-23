@@ -140,12 +140,14 @@ export interface InboxDeps {
   fetchImpl?: typeof fetch;
   /** The app's one start queue (≥ 1 s between requests); a user action goes first. */
   queue?: { wait(o?: { priority?: "user" | "poll"; signal?: AbortSignal }): Promise<void> };
+  /** "poll" for the wallet's own refresh; a person's press goes first ("user", the default). */
+  priority?: "user" | "poll";
   signal?: AbortSignal;
 }
 
 async function ask(pub: string, until: string, sig: string, deps: InboxDeps): Promise<{ status: number; text: string } | { failed: string }> {
   if (!PK.test(pub)) return { failed: "not a public key" };
-  try { await (deps.queue ?? requestQueue).wait({ priority: "user", signal: deps.signal }); } catch { return { failed: "aborted" }; }
+  try { await (deps.queue ?? requestQueue).wait({ priority: deps.priority ?? "user", signal: deps.signal }); } catch { return { failed: "aborted" }; }
   const ctrl = new AbortController();
   const stop = () => ctrl.abort();
   deps.signal?.addEventListener("abort", stop, { once: true });

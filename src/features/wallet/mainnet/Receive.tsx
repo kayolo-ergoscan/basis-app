@@ -1,34 +1,28 @@
-// /wallet/mainnet/receive — the receiver's side (design §3.2, §6.2 "Receive"): the key's own payment request (link and
-// QR), a receipt imported from a link (verified: the issuer's signature over the 80-byte note message), and the
-// watched issuers (from a receipt, or added by the payer's key or address when there is no receipt link), each pair
-// read from the tracker every 2 minutes while this screen is visible (at most 10). Only the committed total is
-// redeemable; the times are the measured ones of §6.5.
-// Token notes: an issuer is watched in a token once a receipt in it is imported, and a payer added by key is watched in
-// every denomination of the wallet (its empty pairs take no line); each denomination is its own pair at the tracker
-// (?denomination=) with its own figures, never added to another. The request link names its denomination.
-// The request link may also carry how to sign the receiver and what for (after #, plain text, unchecked: reqlink.ts),
-// and «A button for your project» makes the same link into a README button (Tip.tsx). «Inbox» lists every note to this
-// key, read with the key's own signature, where the tracker has that route (Inbox.tsx); elsewhere the receipt link stays.
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+// /wallet/mainnet/receive — the receiver's side (stage 1): the key's own payment link with its QR first, the amount and
+// what for folded; then everyone who has paid this key, opened by itself once the key is unlocked (useInbox.ts), each a
+// line that opens that person's page (Person.tsx: the figures, the redemption, following them). The rarer ways stay
+// under «More ways»: ERG straight to the address, a receipt imported from a link (verified: the issuer's signature over
+// the 80-byte note message), a payer added by key or address, the key itself, the project button (Tip.tsx).
+// The link is the one the wallet always made (reqlink.ts): links and QR codes given out before open as they did. It may
+// carry how to sign the receiver and what for (after #, plain text, unchecked), and names its denomination.
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { useLang, useT } from "@/app/lang";
-import { AmountInput, Callout, Card, CopyButton, Field, Icon, Key, KeySeal, Lamp, Seg, TextInput, short, int, useHoldHeight } from "@/ui";
-import { TRACKER_NFT, WALLET_DENOMS, denomDecimals, denomSlug, denomSymbol, parseStoredNote, type Denomination } from "@/mainnet/tx";
-import {
-  WATCH_POLLED, checkPreviousNote, decodeReceipt, fragmentOf, noteView, parseUnits, unwatchIssuer, watchIssuer, watchedDenoms,
-  type NoteReceipt, type NoteView, type WatchedIssuer,
-} from "@/mainnet/flows";
+import { AmountInput, Callout, Card, CopyButton, Field, Icon, Key, KeySeal, TextInput, short } from "@/ui";
+import { TRACKER_NFT, WALLET_DENOMS, denomDecimals, denomSymbol } from "@/mainnet/tx";
+import { WATCH_POLLED, decodeReceipt, fragmentOf, parseUnits, watchIssuer, watchedDenoms, type NoteReceipt } from "@/mainnet/flows";
 import { parseKeyInput } from "@/chain/ours";
 import { isPublicKeyHex } from "@/mainnet/vault";
 import { QrCode } from "../lib/qr";
 import { useMw } from "./ctx";
-import { R, net, useResource, useWatchList } from "./data";
-import { ProblemText, TimeHint } from "./ui";
+import { useWatchList } from "./data";
+import { ProblemText, UnlockCard } from "./ui";
 import { Gate } from "./gate";
-import { Amt, DenomSwitch, FundTokensHint, amtText, useDenom, useOnDenomChange } from "./denom";
-import { LONG_LINK, MEMO_MAX, NAME_MAX, labelledRequestLink } from "./reqlink";
+import { DenomSwitch, FundTokensHint, amtText, useDenom, useOnDenomChange } from "./denom";
+import { MEMO_MAX, NAME_MAX, labelledRequestLink } from "./reqlink";
 import { ProjectButton } from "./Tip";
-import { InboxCard } from "./Inbox";
+import { INBOX_VALID_S } from "./inbox";
+import { PayerLine, clockOf, usePayers, type Payers } from "./People";
 
 /** A receipt from a pasted link, a bare code or the page's own fragment. */
 function receiptFrom(text: string): ReturnType<typeof decodeReceipt> | null {
@@ -37,105 +31,6 @@ function receiptFrom(text: string): ReturnType<typeof decodeReceipt> | null {
   const hash = s.includes("#") ? s.slice(s.indexOf("#")) : null;
   const code = hash ? fragmentOf(hash).note ?? "" : s;
   return decodeReceipt(code, { trackerNft: TRACKER_NFT });
-}
-
-const STAGE_LAMP = { local: "signed", pending: "tracked", committed: "committed" } as const;
-
-function PairRow({ w, me, index }: { w: WatchedIssuer; me: string; index: number }) {
-  const t = useT();
-  const [, update] = useWatchList(me);
-  const polled = index < WATCH_POLLED;
-  const denoms = watchedDenoms(w);
-  // the denominations with nothing to show (no note, no receipt): when that is all of them, one line says so
-  const [quiet, setQuiet] = useState<ReadonlySet<Denomination>>(() => new Set());
-  const onQuiet = useCallback((d: Denomination, q: boolean) => setQuiet((s) => (s.has(d) === q ? s : q ? new Set([...s, d]) : new Set([...s].filter((x) => x !== d)))), []);
-  const allQuiet = denoms.length > 1 && denoms.every((d) => quiet.has(d));
-  const who = (lamp: ReactNode) => (
-    <div className="mw-pair-h">
-      <KeySeal pk={w.pk} size="sm" />
-      <div className="mw-pair-who">
-        <b>{w.name ?? short(w.pk, 8, 6)}</b>
-        <span className="mono t-small mw-dim">{short(w.pk, 8, 6)}</span>
-      </div>
-      {lamp}
-    </div>
-  );
-  // ERG only (every issuer before token notes): the row as it was, the lamp in the header
-  return (
-    <li className="mw-pair">
-      {denoms.length > 1 && who(null)}
-      {denoms.map((d) => <PairDenom key={d} w={w} me={me} denom={d} polled={polled} titled={denoms.length > 1} header={denoms.length > 1 ? undefined : who} onQuiet={onQuiet} />)}
-      {allQuiet && <p className="t-small mw-dim">{polled ? t("mw.recv.noNote") : t("mw.recv.notPolled", { n: WATCH_POLLED })}</p>}
-      <div className="mw-actions">
-        <Key size="sm" variant="quiet" onClick={() => update((l) => unwatchIssuer(l, w.pk))}>{t("mw.recv.unwatch")}</Key>
-      </div>
-    </li>
-  );
-}
-
-/** One denomination of a watched pair: its own note at the tracker, checked, in its own unit. */
-function PairDenom({ w, me, denom, polled, titled, header, onQuiet }: { w: WatchedIssuer; me: string; denom: Denomination; polled: boolean; titled: boolean; header?: (lamp: ReactNode) => ReactNode; onQuiet?: (d: Denomination, quiet: boolean) => void }) {
-  const t = useT();
-  const nav = useNavigate();
-  const pair = useResource(R.pair(w.pk, me, denom), { everyMs: 120_000, enabled: polled });
-  let v: NoteView | null = null;
-  let bad = false;
-  if (pair.value) {
-    try {
-      // the total is the issuer's signed promise: checked here, never taken from the tracker on trust (money P2-5);
-      // a token note is checked over the token's message (its denomination is part of what was signed)
-      const n = parseStoredNote(pair.value);
-      if (checkPreviousNote(n, { issuer: w.pk, recipient: me, accepted: 0n, serverNowMs: net().clock.now(), ...(denom === "erg" ? {} : { denomination: denom }) }).ok) v = noteView(n);
-      else bad = true;
-    } catch { bad = true; }
-  }
-  const none = pair.at !== null && pair.value === null && !pair.problem;
-  const receipt = denom === "erg" ? w.receipt : w.tokens?.find((x) => x.denom === denom)?.receipt ?? null;
-  // one of several denominations with no note and no receipt (an issuer watched for a token only: its ERG; a payer
-  // added by key: each denomination it has not used) is not worth a line
-  const quiet = titled && !receipt && (none || !polled);
-  useEffect(() => { onQuiet?.(denom, quiet); }, [onQuiet, denom, quiet]);
-  if (quiet) return null;
-  const lamp = v ? <Lamp state={STAGE_LAMP[v.stage]} label={t(`mw.recv.stage.${v.stage}`)} /> : null;
-  return (
-    <div className={titled ? "mw-pair-d" : "mw-pair-one"}>
-      {header ? header(lamp) : (
-        <div className="mw-pair-dh">
-          <b className="t-small">{denomSymbol(denom)}</b>
-          {lamp}
-        </div>
-      )}
-      {v ? (
-        <>
-          <div className="mw-figs">
-            <div className="mw-figure"><span className="label">{t("mw.recv.total")}</span><b><Amt raw={v.total} denom={denom} /></b><span className="t-small mw-dim">{t("mw.recv.totalSigned")}</span></div>
-            <div className="mw-figure"><span className="label">{t("mw.recv.redeemed")}</span><b><Amt raw={v.redeemed} denom={denom} /></b></div>
-            <div className="mw-figure"><span className="label">{t("mw.recv.now")}</span><b><Amt raw={v.redeemableNow} denom={denom} tone={v.redeemableNow > 0n ? "up" : undefined} /></b></div>
-          </div>
-          {v.stage === "committed" && v.confirmedHeight !== null && <p className="t-small mw-dim">{t("mw.recv.committedAt", { h: int(v.confirmedHeight) })}</p>}
-          {v.stage !== "committed" && <p className="t-small">{t(`mw.recv.wait.${v.stage}`)} <TimeHint k="note" /></p>}
-          {v.committed !== null && v.committed < v.total && <p className="t-small mw-dim">{t("mw.recv.partCommitted", { c: amtText(v.committed, denom) })}</p>}
-          <p className="t-small mw-dim">{t("mw.recv.trackerFigures")}</p>
-        </>
-      ) : none ? (
-        <p className="t-small mw-dim">{t("mw.recv.noNote")}</p>
-      ) : bad ? (
-        <p className="t-small">{t("mw.recv.badAnswer")}</p>
-      ) : !polled ? (
-        <p className="t-small mw-dim">{t("mw.recv.notPolled", { n: WATCH_POLLED })}</p>
-      ) : (
-        <p className="t-small mw-dim">{t("mw.recv.reading")}</p>
-      )}
-      {receipt && (!v || BigInt(receipt.total) > v.total) && (
-        <p className="t-small">{t("mw.recv.receiptAhead", { total: amtText(BigInt(receipt.total), denom) })}</p>
-      )}
-      {pair.problem && <p className="t-small"><ProblemText p={pair.problem} what="read" /></p>}
-      <div className="mw-actions">
-        {v && v.redeemableNow > 0n && <Key size="sm" variant="metal" icon="redeem" onClick={() => nav(`/wallet/mainnet/redeem#issuer=${w.pk}${denom === "erg" ? "" : `&d=${denomSlug(denom)}`}`)}>{t("mw.recv.redeem")}</Key>}
-        {polled && <Key size="sm" variant="quiet" onClick={() => void pair.refresh()} disabled={pair.loading}>{t("mw.recv.refresh")}</Key>}
-      </div>
-    </div>
-  );
 }
 
 function ImportCard({ me, initial, bare }: { me: string; initial: string; bare?: boolean }) {
@@ -219,8 +114,6 @@ function AddPayerCard({ me, bare }: { me: string; bare?: boolean }) {
   return bare ? body : <Card title={t("mw.recv.addT")}>{body}</Card>;
 }
 
-type Kind = "note" | "erg";
-
 /** One folded way under «More ways»: its name and a hint, the card's own form inside. */
 function Fold({ title, hint, children, open }: { title: string; hint: string; children: ReactNode; open?: boolean }) {
   return (
@@ -241,13 +134,59 @@ function ShareButton({ url, title }: { url: string; title: string }) {
   return <Key size="sm" icon="arrow" onClick={() => void go()}>{t("mw.recv.share")}</Key>;
 }
 
-export function ReceiveScreen() {
+/** «They pay you»: everyone who has paid this key, newest first, opened by itself once the key is unlocked (useInbox.ts);
+ *  otherwise the payers followed here, said to be a part, and the way to the whole list. */
+function Incoming({ p }: { p: Payers }) {
   const t = useT();
+  const { vault, state } = useMw();
+  const { inbox, rows, sum } = p;
+  const s = inbox.state;
+  return (
+    <section className="pw-people" aria-labelledby="pw-in">
+      <h2 id="pw-in">{t("mw.recv.mineT")}</h2>
+      {rows.length > 0 && <ul className="pw-rows">{rows.map((r) => <PayerLine key={`${r.pk}|${r.denom}`} r={r} reserves={p.reserves} />)}</ul>}
+      {s.k === "reading" && rows.length === 0 && <p className="pw-help">{t("mw.pw.reading")}</p>}
+      {s.k === "list" && rows.length === 0 && s.list.refused === 0 && <p className="pw-help">{t("mw.pw.list.empty")}</p>}
+      {s.k === "list" && s.list.refused > 0 && <p className="pw-help warn">{t("mw.in.refused", { n: s.list.refused })}</p>}
+      {s.k === "list" && s.problem && <p className="pw-help warn">{t("mw.pw.stale", { at: clockOf(s.at) })}</p>}
+      {s.k === "list" && !s.problem && sum.whole && rows.length > 0 && <p className="pw-help">{t("mw.pw.list.whole", { at: clockOf(s.at) })}</p>}
+      {s.k !== "list" && s.k !== "reading" && rows.length > 0 && <p className="pw-help">{t("mw.pw.take.part")}</p>}
+      {s.k === "closed" && <p className="pw-help">{t("mw.in.closed")}</p>}
+      {s.k === "failed" && <p className="pw-help warn">{s.text ?? (s.problem ? <ProblemText p={s.problem} what="read" /> : t("mw.in.failed"))}</p>}
+      {s.k === "ask" && rows.length === 0 && <p className="pw-help">{state.status === "unlocked" ? t("mw.in.lede") : t("mw.pw.take.locked")}</p>}
+      {s.k === "unlock" && <UnlockCard vault={vault} state={state} why={t("mw.in.unlockWhy")} />}
+      {(s.k === "ask" || s.k === "failed") && (
+        <div className="mw-actions"><Key onClick={inbox.show} disabled={inbox.loading}>{s.k === "failed" ? t("mw.pw.again") : t("mw.in.show")}</Key></div>
+      )}
+      {s.k === "list" && (
+        <div className="mw-actions">
+          <Key size="sm" onClick={inbox.show} disabled={inbox.loading}>{t("mw.pw.list.check")}</Key>
+          <Key size="sm" variant="quiet" onClick={inbox.forget}>{t("mw.in.forget")}</Key>
+        </div>
+      )}
+      <details className="pw-small">
+        <summary>{t("mw.pw.list.how")}</summary>
+        <p>{t("mw.in.signNote", { h: INBOX_VALID_S / 3600 })}{inbox.until !== null && <> {t("mw.in.until", { at: clockOf(inbox.until * 1000) })}</>}</p>
+        <p>{t("mw.recv.watchBudget", { n: WATCH_POLLED })}</p>
+      </details>
+    </section>
+  );
+}
+
+export function ReceiveScreen() {
   const { vault, state, me } = useMw();
+  return (
+    // the whole screen waits for the key's backup: the request link, its QR, the key to share and the key's address
+    // are not shown before it is checked (gate.tsx)
+    <Gate vault={vault} state={state}>{me && <ReceiveBody me={me} />}</Gate>
+  );
+}
+
+function ReceiveBody({ me }: { me: { pub: string; address: string } }) {
+  const t = useT();
   const loc = useLocation();
-  const [list] = useWatchList(me?.pub ?? null);
+  const payers = usePayers(me.pub);
   const [denom, setDenom] = useDenom();
-  const [kind, setKind] = useState<Kind>("note");
   const [amountText, setAmountText] = useState("");
   const [nameText, setNameText] = useState("");
   const [memoText, setMemoText] = useState("");
@@ -255,108 +194,80 @@ export function ReceiveScreen() {
   useOnDenomChange(denom, () => setAmountText(""));
   const amount = parseUnits(amountText, denomDecimals(denom));
   const initial = useMemo(() => (fragmentOf(loc.hash).note ? loc.hash : ""), [loc.hash]);
-  const link = me ? labelledRequestLink(location.origin, { to: me.pub, amount: amount && amount > 0n ? amount : null, nft: TRACKER_NFT, ...(denom === "erg" ? {} : { denom }) }, { name: nameText, memo: memoText }) : "";
-  // the two kinds of request are forms of different heights: the card keeps the taller one, so switching never moves
-  // what is below it (motion round)
-  const askRef = useRef<HTMLDivElement>(null);
-  useHoldHeight(askRef, me?.pub ?? null, [kind]);
+  const asked = amount !== null && amount > 0n ? amount : null;
+  const link = labelledRequestLink(location.origin, { to: me.pub, amount: asked, nft: TRACKER_NFT, ...(denom === "erg" ? {} : { denom }) }, { name: nameText, memo: memoText });
   return (
-    // the whole screen waits for the key's backup: the request link, its QR, the key to share and the key's address
-    // are not shown before it is checked (gate.tsx)
-    <Gate vault={vault} state={state}>
-      {me && (
-        <div className="mw-grid mw-recv">
-          <div className="mw-main">
-            <header className="mw-screen-h">
-              <h1 className="t-h2">{t("mw.recv.h")}</h1>
-              <p className="t-lede">{t("mw.recv.lede")}</p>
-            </header>
-            {initial && <ImportCard me={me.pub} initial={initial} key={initial} />}
-            <Card title={t("mw.recv.askT")} className="mw-ask">
-              <div className="mw-ask-g" ref={askRef}>
-                <div className="mw-ask-l">
-                  {kind === "note" ? (
-                    <div key="note" className={`mw-qr mw-qr-c${link.length > LONG_LINK ? " lg" : ""}`}><QrCode text={link} size={204} label={t("mw.recv.askQr")} /></div>
-                  ) : (
-                    <div key="erg" className="mw-qr mw-qr-c"><QrCode text={me.address} size={204} label={t("mw.recv.ergQr")} /></div>
-                  )}
-                  <p className="t-small mw-dim mono">{short(me.address, 6, 4)}</p>
-                </div>
-                <div className="mw-form mw-ask-r">
-                  <div className="mw-denoms">
-                    <span className="label">{t("mw.recv.kindL")}</span>
-                    <Seg ariaLabel={t("mw.recv.kindAria")} value={kind} onChange={setKind}
-                      options={[{ value: "note", label: t("mw.recv.kind.note") }, { value: "erg", label: t("mw.recv.kind.erg") }]} />
-                  </div>
-                  {/* each kind is its own subtree (keyed): nothing of one is reused, moved, by the other */}
-                  {kind === "note" ? (
-                    <div className="mw-form" key="note">
-                      <DenomSwitch note value={denom} onChange={(d) => { setDenom(d); setAmountText(""); }} />
-                      <Field label={denom === "erg" ? t("mw.recv.askAmount") : t("mw.dn.askAmount", { sym: denomSymbol(denom) })} help={t("mw.recv.askAmountHelp")}
-                        error={amountText && amount === null ? (denom === "erg" ? t("mw.amount.bad") : t("mw.dn.amountBad", { sym: denomSymbol(denom) })) : undefined}>
-                        <AmountInput value={amountText} onChange={setAmountText} unit={denomSymbol(denom)} />
-                      </Field>
-                      <Field label={t("mw.rq.nameL")}>
-                        <TextInput value={nameText} onChange={setNameText} maxLength={NAME_MAX} autoComplete="off" />
-                      </Field>
-                      <Field label={t("mw.rq.memoL")} help={t("mw.rq.labelsHelp")}>
-                        <TextInput value={memoText} onChange={setMemoText} maxLength={MEMO_MAX} autoComplete="off" />
-                      </Field>
-                      <div className="mw-actions">
-                        <CopyButton className="primary" value={link} label={t("mw.recv.copyLink")} />
-                        <ShareButton url={link} title={t("mw.recv.shareTitle")} />
-                        <CopyButton className="quiet" value={me.pub} label={t("mw.recv.copyPk")} />
-                      </div>
-                      <p className="t-small">{t("mw.recv.paidHere")}</p>
-                      <p className="t-small mw-dim">{t("mw.rq.askReceipt")} {t("mw.recv.askB")}</p>
-                    </div>
-                  ) : (
-                    <div className="mw-form" key="erg">
-                      <div className="label">{t("mw.fund.addr")}</div>
-                      <div className="mono mw-break mw-addr">{me.address}</div>
-                      <div className="mw-actions">
-                        <CopyButton className="primary" value={me.address} label={t("mw.fund.copy")} />
-                        <ShareButton url={me.address} title={t("mw.fund.addr")} />
-                        <Key size="sm" variant="quiet" icon="in" to="/wallet/mainnet/fund">{t("mw.recv.ergWatch")}</Key>
-                      </div>
-                      <p className="t-small">{t("mw.recv.ergB")}</p>
-                      <FundTokensHint />
-                    </div>
-                  )}
-                </div>
-              </div>
-            </Card>
-            <Card title={t("mw.recv.mineT")} className="mw-mine">
-              <div className="mw-form">
-                <InboxCard me={me.pub} bare />
-                {list.length === 0 ? (
-                  <p className="t-small mw-dim">{t("mw.recv.watchNone")}</p>
-                ) : (
-                  <>
-                    <h2 className="label mw-mine-h"><b>{t("mw.recv.watchT", { n: list.length })}</b></h2>
-                    <ul className="mw-pairs">{list.map((w, i) => <PairRow key={w.pk} w={w} me={me.pub} index={i} />)}</ul>
-                    <p className="t-small mw-dim">{t("mw.recv.watchBudget", { n: WATCH_POLLED })}</p>
-                  </>
-                )}
-              </div>
-            </Card>
-            <Card title={t("mw.recv.moreT")} className="mw-more">
-              {!initial && <Fold title={t("mw.recv.importT")} hint={t("mw.recv.more.import")}><ImportCard me={me.pub} initial="" bare /></Fold>}
-              <Fold title={t("mw.recv.addT")} hint={t("mw.recv.more.watch")}><AddPayerCard me={me.pub} bare /></Fold>
-              <Fold title={t("mw.tip.t")} hint={t("mw.recv.more.tip")}><ProjectButton me={me.pub} bare /></Fold>
-            </Card>
-          </div>
-          <aside className="mw-side">
-            <Card title={t("mw.recv.timesT")}>
-              <ul className="mw-facts">
-                <li>{t("mw.time.note")}</li>
-                <li>{t("mw.recv.times2")}</li>
-                <li>{t("mw.time.redeem")}</li>
-              </ul>
-            </Card>
-          </aside>
+    <div className="pw-recv">
+      <div className="pw-get">
+        <header className="pw-head">
+          <h1>{t("mw.recv.h")}</h1>
+          <p>{t("mw.pw.get.lead")}</p>
+        </header>
+        {initial && <ImportCard me={me.pub} initial={initial} key={initial} />}
+        <div className="pw-qr">
+          <div className="mw-qr"><QrCode text={link} size={232} label={t("mw.recv.askQr")} /></div>
+          {asked !== null && <b>{amtText(asked, denom)}</b>}
+          <p className="mono">{short(me.address, 6, 4)}</p>
         </div>
-      )}
-    </Gate>
+        <div className="pw-two">
+          <CopyButton className="primary pw-copy" value={link} label={t("mw.recv.copyLink")} />
+          <ShareButton url={link} title={t("mw.recv.shareTitle")} />
+        </div>
+        <Fold title={t("mw.pw.get.for")} hint={t("mw.pw.get.forHint")}>
+          <div className="mw-form">
+            <DenomSwitch note value={denom} onChange={(d) => { setDenom(d); setAmountText(""); }} />
+            <Field label={denom === "erg" ? t("mw.recv.askAmount") : t("mw.dn.askAmount", { sym: denomSymbol(denom) })} help={t("mw.recv.askAmountHelp")}
+              error={amountText && amount === null ? (denom === "erg" ? t("mw.amount.bad") : t("mw.dn.amountBad", { sym: denomSymbol(denom) })) : undefined}>
+              <AmountInput value={amountText} onChange={setAmountText} unit={denomSymbol(denom)} />
+            </Field>
+            <Field label={t("mw.rq.memoL")}>
+              <TextInput value={memoText} onChange={setMemoText} maxLength={MEMO_MAX} autoComplete="off" />
+            </Field>
+            <Field label={t("mw.rq.nameL")} help={t("mw.rq.labelsHelp")}>
+              <TextInput value={nameText} onChange={setNameText} maxLength={NAME_MAX} autoComplete="off" />
+            </Field>
+          </div>
+        </Fold>
+        <p className="pw-say">{t("mw.pw.get.note")}</p>
+      </div>
+      <div className="pw-side">
+        <Incoming p={payers} />
+        <section>
+          <h2>{t("mw.recv.moreT")}</h2>
+          <Fold title={t("mw.pw.get.erg")} hint={t("mw.pw.get.ergHint")}>
+            <div className="mw-form">
+              <div className="pw-qr"><div className="mw-qr"><QrCode text={me.address} size={204} label={t("mw.recv.ergQr")} /></div></div>
+              <div className="label">{t("mw.fund.addr")}</div>
+              <div className="mono mw-break mw-addr">{me.address}</div>
+              <div className="mw-actions">
+                <CopyButton value={me.address} label={t("mw.fund.copy")} />
+                <ShareButton url={me.address} title={t("mw.fund.addr")} />
+                <Key size="sm" variant="quiet" icon="in" to="/wallet/mainnet/fund">{t("mw.recv.ergWatch")}</Key>
+              </div>
+              <p className="t-small">{t("mw.recv.ergB")}</p>
+              <FundTokensHint />
+            </div>
+          </Fold>
+          {!initial && <Fold title={t("mw.recv.importT")} hint={t("mw.recv.more.import")}><ImportCard me={me.pub} initial="" bare /></Fold>}
+          <Fold title={t("mw.recv.addT")} hint={t("mw.recv.more.watch")}><AddPayerCard me={me.pub} bare /></Fold>
+          <Fold title={t("mw.pw.get.key")} hint={t("mw.pw.get.keyHint")}>
+            <div className="mw-form">
+              <div className="mono mw-break mw-addr">{me.pub}</div>
+              <div className="mw-actions"><CopyButton value={me.pub} label={t("mw.recv.copyPk")} /></div>
+              <p className="t-small">{t("mw.pw.get.keyB")}</p>
+            </div>
+          </Fold>
+          <Fold title={t("mw.tip.t")} hint={t("mw.recv.more.tip")}><ProjectButton me={me.pub} bare /></Fold>
+          <Fold title={t("mw.recv.timesT")} hint={t("mw.pw.get.whenHint")}>
+            <ul className="mw-facts">
+              <li>{t("mw.time.note")}</li>
+              <li>{t("mw.recv.times2")}</li>
+              <li>{t("mw.time.redeem")}</li>
+              <li>{t("mw.rq.askReceipt")}</li>
+            </ul>
+          </Fold>
+        </section>
+      </div>
+    </div>
   );
 }

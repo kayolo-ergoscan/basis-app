@@ -87,8 +87,8 @@ describe("the backup gate: nothing that brings value to the key before its backu
     expect(before).not.toContain(PUB);
     const after = html(<HomeScreen />, true, "/wallet/mainnet");
     expect(after).not.toContain(EN["mw.home.nudgeT"]);
-    // three main actions, the reserve as a row, the history card, the beta note
-    for (const k of ["mw.nav.pay", "mw.nav.receive", "mw.home.redeem", "mw.home.histT", "mw.beta.t"]) expect(after).toContain(EN[k]);
+    // the two sums, the two actions, the free balance, the beta note (the history shows once there is any)
+    for (const k of ["mw.pw.take.t", "mw.pw.pay.t", "mw.nav.pay", "mw.nav.receive", "mw.pw.free", "mw.beta.t"]) expect(after).toContain(EN[k]);
   });
 
   it("Settings: the key short and the backup step before it is checked; the full address and key after", () => {
@@ -107,9 +107,9 @@ describe("the backup gate: nothing that brings value to the key before its backu
   });
 });
 
-describe("the wallet menu: four items, the reserve and the settings in the key menu", () => {
-  it("Home · Pay · Receive · History; Reserve and Settings open from the key chip", () => {
-    expect(NAV.map(([to]) => to)).toEqual(["/wallet/mainnet", "/wallet/mainnet/pay", "/wallet/mainnet/receive", "/wallet/mainnet/activity"]);
+describe("the wallet menu: four places, the reserve and the settings also in the key menu", () => {
+  it("Wallet · Pay · Receive · More; Reserve and Settings open from the key chip", () => {
+    expect(NAV.map(([to]) => to)).toEqual(["/wallet/mainnet", "/wallet/mainnet/pay", "/wallet/mainnet/receive", "/wallet/mainnet/more"]);
     expect(KEY_MENU.map(([to]) => to)).toEqual(["/wallet/mainnet/reserve", "/wallet/mainnet/settings"]);
     const out = html(<TopBar ctx={ctxOf(true)} />, true, "/wallet/mainnet");
     expect(out).toContain('class="mw-keymenu"');

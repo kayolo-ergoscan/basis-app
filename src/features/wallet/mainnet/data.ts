@@ -161,6 +161,45 @@ export interface PollOptions {
 
 export type View<T> = Snap<T> & { refresh: () => Promise<void> };
 
+/** Asks `res` now when it is due, or sets the timer for when it will be (returns what clears it). */
+function keepFresh(res: Resource<unknown>, everyMs: number | undefined, height: number | null | undefined, perBlock: boolean): (() => void) | undefined {
+  const s = res.getSnapshot();
+  const now = Date.now();
+  if (s.loading) return;
+  if (s.retryAt !== null && s.retryAt > now) {
+    const id = setTimeout(() => void res.load({ height }), s.retryAt - now);
+    return () => clearTimeout(id);
+  }
+  const blockDue = perBlock && height != null && s.height !== height;
+  const neverRead = s.at === null && s.retryAt === null;
+  const timeDue = everyMs != null && (s.at === null || now - s.at >= everyMs);
+  if (neverRead || blockDue || timeDue) { void res.load({ height }); return; }
+  if (everyMs != null && s.at !== null) {
+    const id = setTimeout(() => void res.load({ height }), s.at + everyMs - now);
+    return () => clearTimeout(id);
+  }
+  return;
+}
+
+/** Several answers of one kind at once (the pairs of the payers): each kept fresh as useResource does. */
+export function useResources<T>(list: readonly Resource<T>[], everyMs: number): readonly Snap<T>[] {
+  const visible = useVisible();
+  const last = useRef<readonly Snap<T>[]>([]);
+  const sub = useCallback((f: () => void) => { const off = list.map((r) => r.subscribe(f)); return () => { for (const o of off) o(); }; }, [list]);
+  const get = useCallback(() => {
+    const now = list.map((r) => r.getSnapshot());
+    if (now.length !== last.current.length || now.some((s, i) => s !== last.current[i])) last.current = now;
+    return last.current;
+  }, [list]);
+  const snaps = useSyncExternalStore(sub, get, get);
+  useEffect(() => {
+    if (!visible) return;
+    const off = list.map((r) => keepFresh(r as Resource<unknown>, everyMs, undefined, false));
+    return () => { for (const o of off) o?.(); };
+  }, [list, everyMs, visible, snaps]);
+  return snaps;
+}
+
 /** Keeps `res` fresh while this component shows it and the tab is visible. */
 export function useResource<T>(res: Resource<T> | null, o: PollOptions = {}): View<T> {
   const snap = useSyncExternalStore(res ? res.subscribe : noSub, res ? res.getSnapshot : () => EMPTY as Snap<T>, () => EMPTY as Snap<T>);
@@ -168,25 +207,7 @@ export function useResource<T>(res: Resource<T> | null, o: PollOptions = {}): Vi
   const enabled = (o.enabled ?? true) && !!res;
   const perBlock = o.height !== undefined;
   const { everyMs, height } = o;
-  useEffect(() => {
-    if (!enabled || !res || !visible) return;
-    const s = res.getSnapshot();
-    const now = Date.now();
-    if (s.loading) return;
-    if (s.retryAt !== null && s.retryAt > now) {
-      const id = setTimeout(() => void res.load({ height }), s.retryAt - now);
-      return () => clearTimeout(id);
-    }
-    const blockDue = perBlock && height != null && s.height !== height;
-    const neverRead = s.at === null && s.retryAt === null;
-    const timeDue = everyMs != null && (s.at === null || now - s.at >= everyMs);
-    if (neverRead || blockDue || timeDue) { void res.load({ height }); return; }
-    if (everyMs != null && s.at !== null) {
-      const id = setTimeout(() => void res.load({ height }), s.at + everyMs - now);
-      return () => clearTimeout(id);
-    }
-    return;
-  }, [enabled, res, visible, everyMs, height, perBlock, snap]);
+  useEffect(() => (enabled && res && visible ? keepFresh(res as Resource<unknown>, everyMs, height, perBlock) : undefined), [enabled, res, visible, everyMs, height, perBlock, snap]);
   const refresh = useCallback(() => (res ? res.load({ priority: "user", height }) : Promise.resolve()), [res, height]);
   return useMemo(() => ({ ...snap, refresh }), [snap, refresh]);
 }
@@ -209,8 +230,22 @@ export const R = {
   reservesOf: (pk: string) => resource(`reserves:${pk}`, (o) => net().reservesOf(pk, o)),
   /** The tracker's reserves of a key as reserve NFTs (trackedRefs): which reserve is whose, for top-up and refund. */
   trackedOf: (pk: string) => resource(`tracked-of:${pk}`, (o) => trackedOf(pk, o)),
-  /** The tracker's side of a new T1 for a key (trackedGateOf): its own ERG reserve, one this wallet cannot prove, or none. */
-  trackedGate: (pk: string, denom: Denomination = "erg") => resource(`tracked-gate:${pk}${denomKey(denom)}`, (o) => trackedGateOf(pk, o, net(), tokenIdOf(denom))),
+  /** Every reserve the tracker follows, in one answer (GET /reserves): what the payers' reserves hold now. Read whole or
+   *  not at all: an entry the app cannot read makes it a failed read. */
+  allReserves: () => resource("reserves", async (o): Promise<Result<TrackedReserve[]>> => {
+    const a = await trackerClient.reserves({ signal: o.signal, priority: o.priority });
+    if (!a.ok) return { ok: false, problem: localProblem(a.kind === "timeout" ? "timeout" : "network", a.message.slice(0, 200)) };
+    return a.data.invalid === 0 ? { ok: true, value: a.data.list } : { ok: false, problem: localProblem("shape", "the tracker's list holds entries the wallet cannot read") };
+  }),
+  /** The tracker's side of a new T1 for a key (trackedGateOf): its own ERG reserve, one this wallet cannot prove, or none.
+   *  The key's reserves it reads first are kept as reservesOf's answer, so no screen asks for them twice. */
+  trackedGate: (pk: string, denom: Denomination = "erg") => resource(`tracked-gate:${pk}${denomKey(denom)}`, (o) => {
+    const n = net();
+    return trackedGateOf(pk, o, {
+      box: n.box, txOutputs: n.txOutputs,
+      reservesOf: async (k, ko) => { const l = await n.reservesOf(k, ko); if (l.ok) R.reservesOf(k).put(l.value); return l; },
+    }, tokenIdOf(denom));
+  }),
   /** What stops a new T1 for a key (t1GateOf): the tracker's side, then the chain's. */
   t1Gate: (pk: string, denom: Denomination = "erg") => resource(`t1-gate:${pk}${denomKey(denom)}`, (o) => t1GateOf(pk, o, net(), tokenIdOf(denom))),
   /** The key's reserves as the chain shows them (/v1): what top-up and refund act on. */

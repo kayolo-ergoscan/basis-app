@@ -2,12 +2,14 @@
 // before a build is asked for, the «point» reason in its own contexts, the home's token polling, and the RU words of
 // the receiver's side («забрать», not «гасить»).
 import { describe, expect, it } from "vitest";
+import { WALLET_DENOMS, type Denomination } from "@/mainnet/tx";
 import strings from "./strings";
 import { rentTone, shortRounded } from "./rent";
 import redeemSrc from "./Redeem.tsx?raw";
 import receiveSrc from "./Receive.tsx?raw";
 import startSrc from "./Start.tsx?raw";
-import homeSrc from "./Home.tsx?raw";
+import peopleSrc from "./People.tsx?raw";
+import { pairsToAsk } from "./people";
 
 const EN = strings.en as Record<string, string>;
 const RU = strings.ru as Record<string, string>;
@@ -60,8 +62,12 @@ describe("the «point» reason in its own contexts (item 1, item 8)", () => {
 
 describe("home polling (item 6)", () => {
   it("reads a token pair only while the tracker takes that token", () => {
-    expect(homeSrc).toContain("polled={polled && served.has(d)}");
-    expect(homeSrc).toContain("const read = polled && denom !== null && served.has(denom);");
+    // the payers (people.ts; more in people.test.ts) and the receivers of this key's notes (People.tsx)
+    const token = WALLET_DENOMS[1] as Denomination;
+    const watch = [{ pk: "02" + "11".repeat(32), name: null, addedAt: 1, receipt: null, tokens: [{ denom: token, receipt: null }] }];
+    expect(pairsToAsk(watch, null, new Set<Denomination>(["erg"])).map((x) => x.denom)).toEqual(["erg"]);
+    expect(pairsToAsk(watch, null, new Set<Denomination>(["erg", token])).map((x) => x.denom)).toEqual(["erg", token]);
+    expect(peopleSrc).toContain("d !== UNKNOWN_DENOM && served.has(d) ?");
   });
 });
 

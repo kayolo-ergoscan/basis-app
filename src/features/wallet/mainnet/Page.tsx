@@ -3,7 +3,7 @@
 // Every screen carries the mode switch with mainnet lit («Real ERG · beta»); the sandbox wallet and its key are never
 // touched from here.
 import { useEffect, useMemo, useRef } from "react";
-import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { addI18n, getLang, useT } from "@/app/lang";
 import { useTitle } from "@/app/frame";
 import { useHeight } from "@/app/height";
@@ -14,10 +14,10 @@ import { setMainnetPubMarker } from "@/mainnet/key-markers";
 import { WalletModeSwitch } from "../ModeSwitch";
 import strings from "./strings";
 import { MwCtx, type MwContext } from "./ctx";
-import { useJournal, useJournalWatcher, useVault, useVaultState, warmScreen } from "./data";
+import { R, useJournal, useJournalWatcher, useResource, useVault, useVaultState, warmScreen } from "./data";
 
 export { warmVault as warm, screenReady, warmScreen } from "./data";
-import { dropTokensExcept } from "./inbox";
+import { leaveInbox } from "./useInbox";
 import { HomeScreen } from "./Home";
 import { DenomGuard } from "./denom";
 import { StartScreen } from "./Start";
@@ -29,6 +29,8 @@ import { PayScreen } from "./Pay";
 import { ReceiveScreen } from "./Receive";
 import { RedeemScreen } from "./Redeem";
 import { WithdrawScreen } from "./Withdraw";
+import { PersonScreen } from "./Person";
+import { MoreScreen } from "./More";
 import { ActivityScreen } from "./Activity";
 import { SettingsScreen } from "./Settings";
 import { PendingRequestBar, useReturnToRequest } from "./request";
@@ -45,13 +47,13 @@ const typeset = (d: Partial<Record<string, string>>, lang: "en" | "ru"): Record<
   if (typeof window !== "undefined") idle(() => { const done = typeset(strings[later], later); addI18n(later === "en" ? { en: done, ru: {} } : { en: {}, ru: done }); });
 }
 
-/** The wallet menu: what any wallet has, one row of four (on a phone too). The reserve and the settings are the key's
- *  own: they open from the key menu (and the reserve from its row on Home). */
+/** The wallet menu: four places, at the bottom of a phone, in the top row of a wide screen. Everything else is under
+ *  «More»; the reserve and the settings also open from the key menu. */
 export const NAV: [string, string, string][] = [
-  ["/wallet/mainnet", "mw.nav.home", "home"],
+  ["/wallet/mainnet", "mw.nav.home", "wallet"],
   ["/wallet/mainnet/pay", "mw.nav.pay", "pay"],
   ["/wallet/mainnet/receive", "mw.nav.receive", "request"],
-  ["/wallet/mainnet/activity", "mw.nav.activity", "table"],
+  ["/wallet/mainnet/more", "mw.pw.nav.more", "more"],
 ];
 /** The key menu: the key's reserve and its settings, next to «Lock». */
 export const KEY_MENU: [string, string, string][] = [
@@ -95,19 +97,27 @@ function KeyMenu({ ctx }: { ctx: MwContext }) {
   );
 }
 
+/** The place of the menu a screen belongs to: the screens opened from «More» light it. */
+export function placeIn(pathname: string): string {
+  const sub = /^\/wallet\/mainnet\/([a-z]+)/.exec(pathname)?.[1];
+  if (!sub || sub === "person" || sub === "setup") return "/wallet/mainnet";
+  return sub === "pay" || sub === "receive" ? `/wallet/mainnet/${sub}` : "/wallet/mainnet/more";
+}
+
 export function TopBar({ ctx }: { ctx: MwContext | null }) {
   const t = useT();
   const key = ctx?.state.key ?? null;
   return (
-    <div className="mw-top">
+    <div className={ctx && key ? "mw-top has-key" : "mw-top"}>
       <div className="mw-top-l">
-        <WalletModeSwitch mode="mainnet" />
+        {/* no key yet: the switch between the two wallets; with one, the menu (the sandbox is under «More») */}
+        {ctx && key ? <><MwNav /><span className="pw-real">{t("mw.pw.real")}</span></> : <WalletModeSwitch mode="mainnet" />}
       </div>
       {ctx && key && (
         <div className="mw-top-r">
           <KeyMenu ctx={ctx} />
           {ctx.state.status === "unlocked" ? (
-            <Key size="sm" icon="lock" onClick={() => ctx.vault.lock("manual")}>{t("mw.top.lock")}</Key>
+            <Key size="sm" icon="lock" className="pw-lock" aria-label={t("mw.top.lock")} onClick={() => ctx.vault.lock("manual")}>{t("mw.top.lock")}</Key>
           ) : (
             <span className="mw-locked"><Icon name="lock" size={14} />{t("mw.top.locked")}</span>
           )}
@@ -120,15 +130,17 @@ export function TopBar({ ctx }: { ctx: MwContext | null }) {
 function MwNav() {
   const t = useT();
   const ref = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  const on = placeIn(pathname);
   useLight(ref, undefined, "mw-nav");
   return (
     <nav className="mw-nav" aria-label={t("mw.nav.aria")} ref={ref}>
       <span className="light" aria-hidden="true" />
       {NAV.map(([to, k, icon]) => (
-        <NavLink key={to} to={to} end={to === "/wallet/mainnet"} className={({ isActive }) => (isActive ? "on" : undefined)}>
-          <Icon name={icon} size={15} />
-          {t(k)}
-        </NavLink>
+        <Link key={to} to={to} className={to === on ? "on" : undefined} aria-current={to === pathname ? "page" : undefined}>
+          <Icon name={icon} size={24} />
+          <span>{t(k)}</span>
+        </Link>
       ))}
     </nav>
   );
@@ -152,15 +164,19 @@ export default function MainnetWallet() {
   }, [pubNow, state.status]);
   // the inbox signatures kept in this tab belong to the key here: none is left once it is wiped or replaced
   useEffect(() => {
-    if (pubNow) dropTokensExcept(pubNow);
-    else if (state.status === "none") dropTokensExcept(null);
+    if (pubNow) leaveInbox(pubNow);
+    else if (state.status === "none") leaveInbox(null);
   }, [pubNow, state.status]);
   const ctx: MwContext | null = vault && state.status !== "loading" ? { vault, state, entries, me, height } : null;
   // a payment request waiting in this tab: back to it once the key set up in this visit is backed up
   useReturnToRequest((state.status === "locked" || state.status === "unlocked") && state.backedUp, !ctx);
   // the Reserve screen's first answer (its T1 gate), read once ahead at the poll priority, after the screen's own reads:
-  // Home's reserve row and the key menu then open it at once, the switch does not wait for it (data.ts warmScreen)
-  const open = !!ctx;
+  // Home's reserve row and the key menu then open it at once, the switch does not wait for it (data.ts warmScreen).
+  // Home reads the same reserve for its own sums: this one waits until that answer is in, so the sums are not held up
+  const { pathname } = useLocation();
+  const gate = useResource(pubNow ? R.trackedGate(pubNow) : null, { enabled: false });
+  const homeReads = placeIn(pathname) === "/wallet/mainnet" && gate.at === null && gate.problem === null;
+  const open = !!ctx && !homeReads;
   useEffect(() => { if (open && pubNow && state.backedUp) void warmScreen("/wallet/mainnet/reserve", "poll").catch(() => {}); }, [open, pubNow, state.backedUp]);
 
   let body;
@@ -176,8 +192,6 @@ export default function MainnetWallet() {
     const hasKey = state.status === "locked" || state.status === "unlocked";
     body = (
       <MwCtx.Provider value={ctx}>
-        {/* a key made here goes straight to Home: the menu is there from the start (the backup comes before value) */}
-        {hasKey && <MwNav />}
         <PendingRequestBar />
         {/* rendered under the feature's "/wallet/*": these paths are relative to /wallet */}
         <DenomGuard>
@@ -193,6 +207,8 @@ export default function MainnetWallet() {
             <Route path="receive" element={<ReceiveScreen />} />
             <Route path="redeem" element={<RedeemScreen />} />
             <Route path="withdraw" element={<WithdrawScreen />} />
+            <Route path="person" element={hasKey ? <PersonScreen /> : <StartScreen />} />
+            <Route path="more" element={hasKey ? <MoreScreen /> : <StartScreen />} />
             <Route path="activity" element={<ActivityScreen />} />
             <Route path="settings" element={<SettingsScreen />} />
             <Route path="*" element={<Navigate to="/wallet/mainnet" replace />} />
