@@ -32,13 +32,13 @@ afterAll(() => vi.restoreAllMocks());
 describe("POST /notes refusals in their own words (SHOULD-1)", () => {
   it("the coverage cap: what you would owe, what the reserve holds and what to add, in ERG; no raw reason", () => {
     const out = text(html(answer(409, `issuer ${ME}: this note would raise the outstanding debt in erg to 1500000000, above the 1000000000 its reserve holds (server.notes_require_full_collateral)`)));
-    expect(out).toContain("after this one they would be 1.50 ERG, and the reserve holds 1.00 ERG. Add at least 0.50 ERG to the reserve first");
+    expect(out).toContain("after this one 1.50 ERG would be promised, and the deposit holds 1.00 ERG. Add at least 0.50 ERG to the deposit first");
     expect(out).not.toContain("1500000000");
     expect(out).not.toContain(ME);
     expect(out).not.toContain(EN["mw.err.says"]);
     expect(out).not.toContain(EN["mw.err.conflictNote"]);
     const none = text(html(answer(409, `issuer ${ME}: this note would raise the outstanding debt in erg to 250000000, and there is no reserve in that denomination (server.notes_require_full_collateral)`)));
-    expect(none).toContain("after this one they would be 0.25 ERG, and it sees no reserve of yours");
+    expect(none).toContain("after this one 0.25 ERG would be promised, and it sees no deposit of yours");
   });
 
   it("a redemption of the pair waiting: what the tracker waits for, and the transaction", () => {
@@ -90,8 +90,8 @@ describe("the issuer's review above the reserve (SHOULD-1)", () => {
   it("no text says any more that the tracker accepts a note above the reserve", () => {
     for (const [k, s] of Object.entries(EN)) expect([k, /only warns|tracker accepts it/i.test(s)]).toEqual([k, false]);
     for (const [k, s] of Object.entries(RU)) expect([k, /только предупреждает|трекер это примет/iu.test(s)]).toEqual([k, false]);
-    expect(EN["mw.pay.overB"]).toContain("Add at least {short} to the reserve first");
-    expect(RU["mw.pay.overB"]).toContain("Сначала добавьте в резерв не меньше {short}");
+    expect(EN["mw.pay.overB"]).toContain("Add at least {short} to the deposit first");
+    expect(RU["mw.pay.overB"]).toContain("Сначала добавьте в залог не меньше {short}");
   });
 });
 

@@ -17,7 +17,8 @@ import { MwCtx, type MwContext } from "./ctx";
 import { R, useJournal, useJournalWatcher, useResource, useVault, useVaultState, warmScreen } from "./data";
 
 export { warmVault as warm, screenReady, warmScreen } from "./data";
-import { leaveInbox } from "./useInbox";
+import { leaveInbox, lockInbox, lockInboxWith } from "./useInbox";
+import { LockedScreen, hiddenWhenLocked } from "./Locked";
 import { HomeScreen } from "./Home";
 import { DenomGuard } from "./denom";
 import { StartScreen } from "./Start";
@@ -101,6 +102,7 @@ function KeyMenu({ ctx }: { ctx: MwContext }) {
 export function placeIn(pathname: string): string {
   const sub = /^\/wallet\/mainnet\/([a-z]+)/.exec(pathname)?.[1];
   if (!sub || sub === "person" || sub === "setup") return "/wallet/mainnet";
+  if (sub === "redeem") return "/wallet/mainnet"; // from the list of those who paid, on the first screen
   return sub === "pay" || sub === "receive" ? `/wallet/mainnet/${sub}` : "/wallet/mainnet/more";
 }
 
@@ -163,10 +165,14 @@ export default function MainnetWallet() {
     else if (state.status === "none") setMainnetPubMarker(null);
   }, [pubNow, state.status]);
   // the inbox signatures kept in this tab belong to the key here: none is left once it is wiped or replaced
+  // and none while it is locked (the lock button or the automatic one): the unlock signs anew
   useEffect(() => {
-    if (pubNow) leaveInbox(pubNow);
+    if (state.status === "locked") lockInbox();
+    else if (pubNow) leaveInbox(pubNow);
     else if (state.status === "none") leaveInbox(null);
   }, [pubNow, state.status]);
+  // the automatic lock also comes while another page of the site is open: this subscription outlives the screen
+  useEffect(() => { if (vault) lockInboxWith(vault); }, [vault]);
   const ctx: MwContext | null = vault && state.status !== "loading" ? { vault, state, entries, me, height } : null;
   // a payment request waiting in this tab: back to it once the key set up in this visit is backed up
   useReturnToRequest((state.status === "locked" || state.status === "unlocked") && state.backedUp, !ctx);
@@ -190,9 +196,12 @@ export default function MainnetWallet() {
     );
   } else {
     const hasKey = state.status === "locked" || state.status === "unlocked";
+    const hide = hiddenWhenLocked(pathname, state.status, state.backedUp);
     body = (
       <MwCtx.Provider value={ctx}>
-        <PendingRequestBar />
+        {!hide && <PendingRequestBar />}
+        {hide && <LockedScreen />}
+        <div hidden={hide}>
         {/* rendered under the feature's "/wallet/*": these paths are relative to /wallet */}
         <DenomGuard>
         <Routes>
@@ -215,6 +224,7 @@ export default function MainnetWallet() {
           </Route>
         </Routes>
         </DenomGuard>
+        </div>
       </MwCtx.Provider>
     );
   }

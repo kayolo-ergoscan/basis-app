@@ -12,27 +12,31 @@
 // Token notes (?d=sigusd|rsada, or a request link's d=): the same flow per denomination. The note promises raw units of
 // the token, is signed over the token's message, and needs this key's active reserve in that token (the tracker's rule);
 // the pair's note is read for that denomination only, and nothing is ever added across denominations.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useT } from "@/app/lang";
-import { AmountInput, Callout, Card, CopyButton, Field, Key, KeySeal, Ledger, Switch, TextInput, int, short } from "@/ui";
+import { AmountInput, Callout, CopyButton, Field, Key, Switch, TextInput, int, short } from "@/ui";
 import { parseKeyInput, type TrackedReserve } from "@/chain/ours";
-import { TRACKER_NFT, denomDecimals, denomSymbol, parseStoredNote, p2pkAddress, tokenIdOf, type Denomination, type StoredNote } from "@/mainnet/tx";
+import { TRACKER_NFT, denomDecimals, denomSymbol, parseStoredNote, tokenIdOf, type Denomination, type StoredNote } from "@/mainnet/tx";
 import {
-  checkPreviousNote, coverage, laterNoteCovers, noteDenomOf, noteEntryFields, noteTimestamp, pairJournalOf, parseRequest, parseUnits, receiptLink, signNote, storedIsEntry,
+  blocksToDays, checkPreviousNote, coverage, fragmentOf, laterNoteCovers, noteDenomOf, noteEntryFields, noteTimestamp, pairJournalOf, parseRequest, parseUnits, receiptLink, reserveLife, signNote, storedIsEntry,
   unitsInput, type CheckedPrev, type NoteReceipt, type PrevNoteRule,
 } from "@/mainnet/flows";
 import { isPublicKeyHex, isVaultError, noteScope, type JournalEntry, type JournalMetaValue, type MainnetVault, type NoteIntent } from "@/mainnet/vault";
 import { localProblem, type Problem } from "@/mainnet/net";
 import { QrCode } from "../lib/qr";
 import { useMw } from "./ctx";
-import { R, net, ownReserveNow, useResource } from "./data";
+import { R, net, ownReserveNow, useResource, useWatchList } from "./data";
 import { FlowSteps, ProblemText, Steps, TimeHint, useVaultError } from "./ui";
 import { Gate } from "./gate";
-import { Amt, DenomSwitch, UNKNOWN_DENOM, amtText, denomQuery, entryDenom, useDenom, useDenomPhase } from "./denom";
+import { Amt, DenomSwitch, UNKNOWN_DENOM, amtText, denomQuery, entryAmtText, entryDenom, useDenom, useDenomPhase } from "./denom";
 import { ReceiptHandoff, RequestCard, RequestWelcome, useKeepRequest } from "./request";
 import { clearPending, openRequest, pendingNow } from "./reqlink";
 import { settleNoteAnswer } from "./notepost";
+import { Chosen, KeyField, KnownList, addressOf, useShown } from "./Pick";
+import { personLink, useOwnMoney, usePeople } from "./People";
+import { amountOf } from "./Activity";
+import { HistRow } from "./Home";
 
 /** The receipt of a recorded note, rebuilt from its journal entry. */
 export function receiptOf(e: JournalEntry): NoteReceipt | null {
@@ -97,8 +101,8 @@ function NoteStatus({ e, name }: { e: JournalEntry; name: string | null }) {
   const steps = [
     { id: "signed", label: t("mw.pay.s.signed"), state: "done" as const },
     { id: "recorded", label: t("mw.pay.s.recorded"), sub: t("mw.pay.s.recordedB"), state: e.state === "signed" ? ("now" as const) : ("done" as const) },
-    { id: "pending", label: t("mw.pay.s.pending"), state: e.state === "mempool" ? ("now" as const) : e.state === "final" ? ("done" as const) : ("todo" as const) },
-    { id: "committed", label: t("mw.pay.s.committed"), sub: e.state === "final" ? t("mw.pay.s.committedB") : undefined, state: e.state === "final" ? ("done" as const) : e.state === "sent" ? ("now" as const) : ("todo" as const) },
+    { id: "pending", label: t("mw.pay.s.pending"), state: e.state === "mempool" || e.state === "sent" ? ("now" as const) : e.state === "final" ? ("done" as const) : ("todo" as const) },
+    { id: "committed", label: t("mw.pay.s.committed"), sub: e.state === "final" ? t("mw.pay.s.committedB") : undefined, state: e.state === "final" ? ("done" as const) : ("todo" as const) },
   ];
   if (e.state === "failed") steps.push({ id: "failed", label: t("mw.pay.s.failed"), sub: e.error ?? undefined, state: "fail" as never });
   return (
@@ -137,9 +141,35 @@ function readPair(text: string | null): StoredNote | null | "bad" {
 }
 type Phase = { k: "edit" } | { k: "working" } | { k: "review"; d: Draft } | { k: "done"; id: string } | { k: "error"; problem?: Problem; text?: string; id?: string };
 
+/** The screen starts anew for another link (a request, or a person's #k=): the card on top and the receiver below never
+ *  come from two links. The denomination switch drops the fragment (denom.tsx): that is no new link. */
 export function PayScreen() {
+  const { hash } = useLocation();
+  const link = useRef(hash);
+  if (hash) link.current = hash;
+  return <PayForm key={link.current} from={personOf(link.current)} />;
+}
+
+/** The person a link inside the wallet names (`#k=`, Person.tsx). It is not a payment request: nothing says that this
+ *  key has a Basis wallet, so the warning about it stands as for a key typed by hand. */
+export function personOf(hash: string): string {
+  const k = (fragmentOf(hash).k ?? "").toLowerCase();
+  return isPublicKeyHex(k) ? k : "";
+}
+
+/** What was typed or scanned as the receiver: a payment link opens as a request; a receipt or a broken link is said. */
+export function readTo(text: string): { k: "request"; hash: string } | { k: "key" } | { k: "bad"; why: "receipt" | "badLink" } {
+  const at = text.indexOf("#");
+  if (at < 0) return /^\s*https?:/i.test(text) ? { k: "bad", why: "badLink" } : { k: "key" };
+  const hash = text.slice(at).trim();
+  if (fragmentOf(hash).note) return { k: "bad", why: "receipt" };
+  const o = openRequest(hash);
+  return o ? { k: "request", hash: o.hash } : { k: "bad", why: "badLink" };
+}
+
+function PayForm({ from }: { from: string }) {
   const t = useT();
-  const { vault, state, me, entries } = useMw();
+  const { vault, state, me, entries, height } = useMw();
   const verr = useVaultError();
   const loc = useLocation();
   const nav = useNavigate();
@@ -151,7 +181,7 @@ export function PayScreen() {
   const [denomParam, setDenom] = useDenom();
   const denom: Denomination = req ? req.denom ?? "erg" : denomParam;
   const token = tokenIdOf(denom);
-  const [toText, setToText] = useState(req?.to ?? "");
+  const [toText, setToText] = useState(req?.to ?? from);
   const [amountText, setAmountText] = useState(req?.amount ? unitsInput(req.amount, denomDecimals(req.denom ?? "erg")) : "");
   const [pass, setPass] = useState("");
   const [phase, setPhase] = useDenomPhase<Phase>(denom, { k: "edit" }, () => setAmountText(""));
@@ -159,7 +189,8 @@ export function PayScreen() {
   const ks = useResource(me ? R.keyStatus(me.pub) : null, { everyMs: 120_000, enabled: state.backedUp });
   const key = parseKeyInput(toText, isPublicKeyHex);
   const add = parseUnits(amountText, denomDecimals(denom));
-  const toErr = toText.trim() && !key.ok ? t(`mw.pay.to.${key.reason}`) : key.ok && me && key.key === me.pub ? t("mw.pay.to.self") : null;
+  const typed = readTo(toText);
+  const toErr = typed.k === "bad" ? t(`mw.p2.pick.${typed.why}`) : toText.trim() && !key.ok ? t(`mw.pay.to.${key.reason}`) : key.ok && me && key.key === me.pub ? t("mw.pay.to.self") : null;
   // the key's reserves in this denomination only (an ERG reserve never backs a SigUSD note)
   const inDenom = res.value === null ? null : res.value.filter((r) => r.token === token);
   const reserve = (inDenom ?? [])[0] ?? null;
@@ -169,20 +200,36 @@ export function PayScreen() {
   // denomination: a key that uses Basis in ERG can redeem a SigUSD note with the same wallet.
   const toPk = phase.k === "review" ? phase.d.to : key.ok ? key.key : null;
   const fromRequest = !!req && toPk === req.to;
-  const toStatus = useResource(toPk && !fromRequest ? R.keyStatus(toPk) : null, { everyMs: 300_000, enabled: state.backedUp });
-  const toUsesBasis = fromRequest || (toStatus.value !== null && (toStatus.value.notes > 0 || toStatus.value.denominations.some((x) => x.reserve !== null || x.collateral > 0n)));
+  const toStatus = useResource(toPk ? R.keyStatus(toPk) : null, { everyMs: 300_000, enabled: state.backedUp });
+  const toSeen = toStatus.value !== null && (toStatus.value.notes > 0 || toStatus.value.denominations.some((x) => x.reserve !== null || x.collateral > 0n));
+  const toUsesBasis = fromRequest || toSeen;
   const [basisAck, setBasisAck] = useState(false);
   useEffect(() => setBasisAck(false), [toPk]);
   // notes_require_reserve: the tracker takes notes only from a key with exactly one active reserve under it, in the
   // note's denomination
   const noReserve = inDenom !== null && (inDenom.length !== 1 || inDenom[0].refundHeight > 0);
-  const notes = useMemo(() => (me ? entries.filter((e) => e.pub === me.pub && e.kind === "note" && noteDenomOf(e) === denom).slice(0, 8) : []), [entries, me, denom]);
+  const mine = useMemo(() => (me ? entries.filter((e) => e.pub === me.pub && e.kind === "note") : []), [entries, me]);
+  const notes = useMemo(() => mine.filter((e) => noteDenomOf(e) === denom).slice(0, 8), [mine, denom]);
   const current = phase.k === "done" ? entries.find((e) => e.id === phase.id) ?? null : null;
   // paid: the request waiting in this tab for this receiver (and denomination) is done
   useEffect(() => {
     const p = pendingNow();
     if (current && p && current.meta.to === p.req.to && entryDenom(current) === (p.req.denom ?? "erg")) clearPending();
   }, [current]);
+  // the sums beside the receipt count this payment too
+  const refreshOwn = res.refresh;
+  useEffect(() => { if (phase.k === "done") void refreshOwn(); }, [phase.k, refreshOwn]);
+  // one action at a time, from the press itself: a second press before the next render does nothing
+  const busy = useRef(false);
+  const once = async (f: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    try { await f(); } catch (e) {
+      // a journal or network call that threw: what was signed is in the journal and shows as an unfinished payment
+      setPhase({ k: "error", text: verr(e) });
+    } finally { busy.current = false; }
+  };
+  const top = useShown(phase.k);
   const dropRequest = () => { clearPending(); nav("/wallet/mainnet"); };
 
   const prevText = (rule: PrevNoteRule) => t(`mw.pay.prev.${rule}`);
@@ -362,149 +409,210 @@ export function PayScreen() {
   if (d) {
     try { askPass = d.needPass === true || vault.notePolicy(intentOf(d)).passphrase; } catch { askPass = true; }
   }
+  // what the wallet knows about this key's money (Home's own figure); the review reads it all again
+  const own = useOwnMoney(me?.pub ?? "", state.backedUp);
+  const can = denom === "erg" && own.pay.k === "amount" && own.pay.staleAt === null ? own.pay.value : null;
+  const refundLine = (h: number) => {
+    const life = reserveLife(h, height);
+    if (life.kind !== "refund") return null;
+    return life.clock.open ? t("mw.pw.pay.refundOpen") : t("mw.pw.pay.refund", { h: int(Number(life.clock.unlockAt)), days: height === null ? "—" : blocksToDays(life.clock.blocksLeft) });
+  };
+  const [watch] = useWatchList(me?.pub ?? null);
+  const people = usePeople(me?.pub ?? "", watch, mine);
+  const nameOf = (pk: string) => watch.find((w) => w.pk === pk)?.name ?? null;
+  const onTo = (s: string) => {
+    const x = readTo(s);
+    if (x.k === "request") nav(`/wallet/mainnet/pay${x.hash}`); else setToText(s);
+  };
   const failedEntry = phase.k === "error" && phase.id ? entries.find((e) => e.id === phase.id) ?? null : null;
 
   // a request link without a backed-up key here: who asks and the ways on, instead of "no key"
   if (open && !((state.status === "locked" || state.status === "unlocked") && state.backedUp)) return <RequestWelcome o={open} state={state} />;
   const paidName = open && current && current.meta.to === open.req.to ? open.labels.name : null;
+  // signed, and no answer yet (a reload, a lost answer): shown first, with the way to send the very same bytes again
+  const unanswered = phase.k === "working" || phase.k === "review" ? [] : mine.filter((e) => e.state === "signed" && e.id !== failedEntry?.id);
 
   return (
     <Gate vault={vault} state={state}>
-      <div className="mw-grid">
-        <div className="mw-main">
-          {open && phase.k !== "done" && <RequestCard o={open} onDrop={dropRequest} compact />}
-          <header className="mw-screen-h">
-            <h1 className="t-h2">{t("mw.pay.h")}</h1>
-            {/* under a request card the card says what this is; the side card «Notes» keeps the explanation */}
-            {!(open && phase.k !== "done") && <p className="t-lede">{t("mw.pay.lede")}</p>}
-            {!req && <DenomSwitch value={denom} onChange={(x) => { setDenom(x); setPhase({ k: "edit" }); setAmountText(""); }} disabled={phase.k === "working" || phase.k === "review"} />}
+      <div className="pw-flow">
+        <div className="pw-flow-m" ref={top}>
+          <header className="pw-head">
+            <h1>{t("mw.pay.h")}</h1>
+            {phase.k === "edit" && !open && <p>{t("mw.pay.lede")}</p>}
+            {!req && (phase.k === "edit" || phase.k === "error") && <DenomSwitch value={denom} onChange={(x) => { setDenom(x); setPhase({ k: "edit" }); setAmountText(""); }} />}
             {/* an error after signing keeps the trail at the last step: the note exists, it was not sent */}
             <FlowSteps at={phase.k === "done" || failedEntry ? 2 : phase.k === "review" ? 1 : 0} notSent={failedEntry?.state === "signed"} />
           </header>
+          <Gate vault={vault} state={state} unlocked why={t("mw.pay.unlockWhy")}>
+            {unanswered.map((e) => <Unanswered key={e.id} e={e} onSend={() => void once(() => postAgain(e.id))} />)}
+          </Gate>
+          {open && phase.k !== "done" && <RequestCard o={open} onDrop={dropRequest} compact />}
           {noReserve && (
             <Callout tone="alarm" title={denom === "erg" ? t("mw.pay.noReserveT") : t("mw.dn.payNoReserveT", { sym: denomSymbol(denom) })}>
               <p>{denom === "erg" ? t("mw.pay.noReserveB") : t("mw.dn.payNoReserveB", { sym: denomSymbol(denom) })}</p>
-              <Key to={`/wallet/mainnet/reserve${denomQuery(denom)}`} icon="coin">{t("mw.pay.toReserve")}</Key>
+              {inDenom!.length > 1 && <p>{t("mw.pw.pay.several", { n: inDenom!.length })}</p>}
+              {inDenom!.length === 1 && <p>{refundLine(inDenom![0].refundHeight)}</p>}
+              <Key to={`/wallet/mainnet/reserve${denomQuery(denom)}`} icon="coin">{t(inDenom!.length ? "mw.pw.open" : "mw.pay.toReserve")}</Key>
             </Callout>
           )}
           <Gate vault={vault} state={state} unlocked why={t("mw.pay.unlockWhy")}>
-            <Card title={phase.k === "done" ? t("mw.pay.doneT") : t("mw.pay.formT")}>
-              {phase.k === "done" && current ? (
-                <div className="mw-form">
-                  <NoteStatus e={current} name={paidName} />
+            {phase.k === "done" && current ? (
+              <section className="pw-sum" data-shown="">
+                <h2>{t("mw.p2.pay.doneT")}</h2>
+                <div className="pw-big"><Amt raw={amountOf(current)} denom={entryDenom(current)} /></div>
+                <p>{t("mw.p2.pay.doneB", { amount: entryAmtText(t, amountOf(current), entryDenom(current)), who: paidName ?? nameOf(String(current.meta.to)) ?? short(addressOf(String(current.meta.to)), 6, 4) })}</p>
+                <NoteStatus e={current} name={paidName ?? nameOf(String(current.meta.to))} />
+                <div className="pw-two">
                   <Key onClick={() => { setPhase({ k: "edit" }); setAmountText(""); }}>{t("mw.pay.another")}</Key>
+                  <Key to={personLink(String(current.meta.to))}>{t("mw.p2.pay.toPerson")}</Key>
                 </div>
-              ) : d ? (
-                <div className="mw-form">
-                  <div className="mw-filecard">
-                    <KeySeal pk={d.to} size="sm" />
-                    <div><div className="label">{t("mw.pay.toL")}</div><div className="mono t-small mw-break">{p2pkAddress(d.to)}</div></div>
-                  </div>
-                  <Ledger rows={[
-                    { label: t("mw.pay.rowPrev"), sub: d.prev ? t("mw.pay.prevChecked") : t("mw.pay.prevNone"), value: <Amt raw={d.prev?.total ?? 0n} denom={d.denom} /> },
-                    { label: t("mw.pay.rowAdd"), value: <Amt raw={d.add} denom={d.denom} sign="favour" /> },
-                  ]} sum={{ label: t("mw.pay.rowTotal"), value: <Amt raw={total!} denom={d.denom} /> }} />
-                  {d.denom !== "erg" && <Callout tone="info">{t("mw.dn.payNote", { sym: denomSymbol(d.denom) })}</Callout>}
-                  <p className="t-small">{t("mw.pay.cumulative")}</p>
-                  {d.onChain > 0n ? (
-                    <p className="t-small">{t("mw.pay.cov", { reserve: amtText(d.onChain, d.denom), debt: amtText(debtAfter!, d.denom), pct: cov !== null ? int(Math.floor(cov)) : "—" })}</p>
-                  ) : null}
-                  {over ? (
-                    <Callout tone="alarm" title={t("mw.pay.overT")}>
-                      <p>{d.proven
-                        ? t("mw.pay.overB", { debt: amtText(debtAfter!, d.denom), reserve: amtText(d.onChain, d.denom), short: amtText(debtAfter! - d.onChain, d.denom) })
-                        : t("mw.pay.overUnproven", { debt: amtText(debtAfter!, d.denom) })}</p>
-                      {d.reserve && d.reserve.pendingRedemption > 0n && <p>{t("mw.pay.overSettling")}</p>}
-                      <div className="mw-actions">
-                        <Key size="sm" icon="coin" to={`/wallet/mainnet/${d.proven ? "topup" : "reserve"}${denomQuery(d.denom)}`}>{d.proven ? t("mw.res.topUp") : t("mw.nav.reserve")}</Key>
-                      </div>
-                    </Callout>
+              </section>
+            ) : d ? (
+              /* everything here is read from the draft `d`, the object signAndPost signs, never from the fields */
+              <section className="pw-sum pw-check" data-shown="">
+                <h2>{t("mw.p2.pay.reviewT")}</h2>
+                <p>{t("mw.p2.pay.you")}</p>
+                <div className="pw-big"><Amt raw={d.add} denom={d.denom} /></div>
+                <Chosen pk={d.to} name={nameOf(d.to)} />
+                {open && d.to === open.req.to && open.req.amount !== null && open.req.amount !== d.add && (
+                  <Callout tone="info">{t("mw.p2.pay.linkSum", { asked: amtText(open.req.amount, open.req.denom ?? "erg"), amount: amtText(d.add, d.denom) })}</Callout>
+                )}
+                <dl className="pw-lines">
+                  <div><dt>{t("mw.pay.rowPrev")}<small>{d.prev ? t("mw.pay.prevChecked") : t("mw.pay.prevNone")}</small></dt><dd><Amt raw={d.prev?.total ?? 0n} denom={d.denom} /></dd></div>
+                  <div><dt>{t("mw.pay.rowTotal")}</dt><dd><Amt raw={total!} denom={d.denom} /></dd></div>
+                  <div><dt>{t("mw.p2.pay.fee")}<small>{t("mw.p2.pay.feeB")}</small></dt><dd>{t("mw.p2.pay.feeFree")}</dd></div>
+                  {!over && <div><dt>{t("mw.p2.pay.after")}</dt><dd><Amt raw={d.onChain - debtAfter!} denom={d.denom} /></dd></div>}
+                </dl>
+                {d.denom !== "erg" && <Callout tone="info">{t("mw.dn.payNote", { sym: denomSymbol(d.denom) })}</Callout>}
+                <p className="pw-help">{t("mw.pay.cumulative")}</p>
+                {d.onChain > 0n ? (
+                  <p className="pw-help">{t("mw.pay.cov", { reserve: amtText(d.onChain, d.denom), debt: amtText(debtAfter!, d.denom), pct: cov !== null ? int(Math.floor(cov)) : "—" })}</p>
+                ) : null}
+                {over ? (
+                  <Callout tone="alarm" title={t("mw.pay.overT")}>
+                    <p>{d.proven
+                      ? t("mw.pay.overB", { debt: amtText(debtAfter!, d.denom), reserve: amtText(d.onChain, d.denom), short: amtText(debtAfter! - d.onChain, d.denom) })
+                      : t("mw.pay.overUnproven", { debt: amtText(debtAfter!, d.denom) })}</p>
+                    {d.reserve && d.reserve.pendingRedemption > 0n && <p>{t("mw.pay.overSettling")}</p>}
+                    <div className="mw-actions">
+                      <Key size="sm" icon="coin" to={`/wallet/mainnet/${d.proven ? "topup" : "reserve"}${denomQuery(d.denom)}`}>{d.proven ? t("mw.res.topUp") : t("mw.nav.reserve")}</Key>
+                    </div>
+                  </Callout>
+                ) : (
+                  <>
+                    <Callout tone="policy">{t("mw.warn.notes")}</Callout>
+                    {!toUsesBasis && (
+                      <Callout tone="alarm" title={t("mw.pay.basisT")}>
+                        <p>{t("mw.pay.basisB")}</p>
+                        <Switch checked={basisAck} onChange={setBasisAck} label={t("mw.pay.basisAck")} />
+                      </Callout>
+                    )}
+                    {toSeen && <p className="pw-help">{t("mw.p2.pay.seen")}</p>}
+                    {fromRequest && !toSeen && <Callout tone="calm">{t("mw.p2.pay.fromLink")}</Callout>}
+                    {askPass && (
+                      <Field label={t("mw.pay.passAgain")} help={t("mw.pay.passWhy")}>
+                        <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
+                      </Field>
+                    )}
+                    <Key variant="primary" size="lg" hold="sign" block disabled={(askPass && !pass) || (!toUsesBasis && !basisAck)} onAct={() => void once(() => signAndPost(d))}>{t("mw.pay.hold", { amount: amtText(d.add, d.denom) })}</Key>
+                  </>
+                )}
+                <Key variant="quiet" onClick={() => setPhase({ k: "edit" })}>{t("mw.cancel")}</Key>
+              </section>
+            ) : (
+              <div className="pw-steps">
+                <section>
+                  <h2>{t("mw.p2.pay.who")}</h2>
+                  {key.ok && !toErr ? (
+                    <Chosen pk={key.key} name={(fromRequest ? open?.labels.name : null) ?? nameOf(key.key)} onChange={phase.k === "working" ? undefined : () => setToText("")}>
+                      {!toUsesBasis && <small className="warn">{t(toStatus.at === null && !toStatus.problem ? "mw.p2.pay.strangerWait" : toStatus.value === null && toStatus.problem && toStatus.problem.kind !== "not-found" ? "mw.p2.pay.strangerFail" : "mw.p2.pay.stranger")}</small>}
+                    </Chosen>
                   ) : (
                     <>
-                      <Callout tone="policy">{t("mw.warn.notes")}</Callout>
-                      {!toUsesBasis && (
-                        <Callout tone="alarm" title={t("mw.pay.basisT")}>
-                          <p>{t("mw.pay.basisB")}</p>
-                          <Switch checked={basisAck} onChange={setBasisAck} label={t("mw.pay.basisAck")} />
-                        </Callout>
-                      )}
-                      {askPass && (
-                        <Field label={t("mw.pay.passAgain")} help={t("mw.pay.passWhy")}>
-                          <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
-                        </Field>
-                      )}
-                      <Key variant="primary" hold="sign" block disabled={(askPass && !pass) || (!toUsesBasis && !basisAck)} onAct={() => void signAndPost(d)}>{t("mw.pay.hold", { amount: amtText(d.add, d.denom) })}</Key>
+                      {!toText.trim() && <KnownList people={people} onPick={setToText} label={t("mw.p2.pay.who")} />}
+                      <KeyField text={toText} onText={onTo} label={t("mw.p2.pick.link")} help={t("mw.p2.pick.linkHelp")} error={toErr ?? undefined} scan />
                     </>
                   )}
-                  <Key variant="quiet" onClick={() => setPhase({ k: "edit" })}>{t("mw.cancel")}</Key>
-                </div>
-              ) : (
-                <div className="mw-form">
-                  {req && <Callout tone="info">{req.denom ? t("mw.dn.fromRequest", { sym: denomSymbol(req.denom) }) : t("mw.pay.fromRequest")}</Callout>}
-                  <Field label={t("mw.pay.to")} help={t("mw.pay.toHelp")} error={toErr ?? undefined}>
-                    <TextInput mono value={toText} onChange={setToText} placeholder={t("mw.pay.toPh")} autoComplete="off" />
-                  </Field>
+                </section>
+                <section>
+                  <h2>{t("mw.p2.pay.much")}</h2>
                   <Field label={denom === "erg" ? t("mw.pay.amount") : t("mw.dn.payAmount", { sym: denomSymbol(denom) })} help={denom === "erg" ? t("mw.pay.amountHelp") : t("mw.dn.payAmountHelp", { sym: denomSymbol(denom) })}
                     error={amountText && add === null ? (denom === "erg" ? t("mw.amount.bad") : t("mw.dn.amountBad", { sym: denomSymbol(denom) })) : undefined}>
                     <AmountInput plus value={amountText} onChange={setAmountText} unit={denomSymbol(denom)} />
                   </Field>
-                  {phase.k === "error" && (
-                    <Callout tone="alarm" title={t("mw.pay.stopT")}>
-                      {phase.problem ? <ProblemText p={phase.problem} what="note" /> : phase.text}
-                      {/* refused for good (round 9b): this note is closed; a new review signs a new one */}
-                      {failedEntry && failedEntry.state === "failed" && phase.problem && <p className="t-small">{t("mw.pay.signNew")}</p>}
-                      {phase.problem?.kind === "note-cover" && (
-                        <div className="mw-actions"><Key size="sm" icon="coin" to={`/wallet/mainnet/topup${denomQuery(denom)}`}>{t("mw.res.topUp")}</Key></div>
-                      )}
-                      {failedEntry && failedEntry.state === "signed" && (
-                        <div className="mw-actions"><Key size="sm" onClick={() => void postAgain(failedEntry.id)}>{t("mw.pay.sendAgain")}</Key></div>
-                      )}
-                    </Callout>
-                  )}
-                  <Key variant="primary" block disabled={phase.k === "working" || !key.ok || add === null || !!toErr || noReserve} onClick={() => void review()}>
-                    {phase.k === "working" ? t("mw.pay.working") : t("mw.pay.review")}
-                  </Key>
-                </div>
-              )}
-            </Card>
+                  {can !== null && <p className={add !== null && add > can ? "pw-help warn" : "pw-help"}>{t(add !== null && add > can ? "mw.p2.pay.more" : "mw.p2.pay.can", { amount: amtText(can, denom) })}</p>}
+                </section>
+                <TimeHint k="note" />
+                {phase.k === "error" && (
+                  <div data-shown="">
+                  <Callout tone="alarm" title={t("mw.pay.stopT")}>
+                    {phase.problem ? <ProblemText p={phase.problem} what="note" /> : phase.text}
+                    {/* refused for good (round 9b): this note is closed; a new review signs a new one */}
+                    {failedEntry && failedEntry.state === "failed" && phase.problem && <p className="t-small">{t("mw.pay.signNew")}</p>}
+                    {phase.problem?.kind === "note-cover" && (
+                      <div className="mw-actions"><Key size="sm" icon="coin" to={`/wallet/mainnet/topup${denomQuery(denom)}`}>{t("mw.res.topUp")}</Key></div>
+                    )}
+                    {failedEntry && failedEntry.state === "signed" && (
+                      <div className="mw-actions"><Key size="sm" onClick={() => void once(() => postAgain(failedEntry.id))}>{t("mw.pay.sendAgain")}</Key></div>
+                    )}
+                  </Callout>
+                  </div>
+                )}
+                <Key variant="primary" size="lg" block disabled={phase.k === "working" || !key.ok || add === null || !!toErr || noReserve} onClick={() => void once(review)}>
+                  {phase.k === "working" ? t("mw.pay.working") : t("mw.p2.pay.check")}
+                </Key>
+              </div>
+            )}
           </Gate>
-          {notes.length > 0 && (
-            <Card title={t("mw.pay.yoursT")}>
-              <ul className="mw-rows">
-                {notes.map((e) => (
-                  <li key={e.id} className="mw-row">
-                    <KeySeal pk={String(e.meta.to ?? "")} size="sm" />
-                    <span className="mono t-small">{short(String(e.meta.to ?? ""), 6, 6)}</span>
-                    <span className="mw-row-v"><Amt raw={BigInt(String(e.meta.total ?? "0"))} denom={entryDenom(e)} /></span>
-                    <span className="t-small mw-dim">{t(`mw.state.${e.state}`)}</span>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
         </div>
-        <aside className="mw-side">
-          <Card title={t("mw.pay.howT")}>
+        <aside className="pw-flow-s">
+          {reserve && (
+            <section>
+              <h2>{t("mw.pay.reserveT")}</h2>
+              <dl className="pw-lines">
+                <div><dt>{t("mw.res.collateral")}</dt><dd><Amt raw={reserve.collateral} denom={denom} /></dd></div>
+                <div><dt>{t("mw.res.debt")}</dt><dd><Amt raw={reserve.debt} denom={denom} /></dd></div>
+              </dl>
+            </section>
+          )}
+          {notes.length > 0 && (
+            <section>
+              <h2>{t("mw.pay.yoursT")}</h2>
+              <ul className="mw-hrows">{notes.slice(0, 5).map((e) => <HistRow key={e.id} e={e} />)}</ul>
+            </section>
+          )}
+          <details className="pw-small">
+            <summary>{t("mw.pay.howT")}</summary>
             <ul className="mw-facts">
               <li>{t("mw.warn.notes")}</li>
               <li>{t("mw.pay.how2")}</li>
               <li>{t("mw.pay.how3")}</li>
               <li>{token ? t("mw.dn.payHow4", { sym: denomSymbol(denom) }) : t("mw.pay.how4")}</li>
+              <li>{t("mw.honest.b")}</li>
             </ul>
-            <TimeHint k="note" />
-          </Card>
-          {reserve && (
-            <Card title={t("mw.pay.reserveT")}>
-              <div className="mw-figs">
-                <div className="mw-figure"><span className="label">{t("mw.res.collateral")}</span><b><Amt raw={reserve.collateral} denom={denom} /></b></div>
-                <div className="mw-figure"><span className="label">{t("mw.res.debt")}</span><b><Amt raw={reserve.debt} denom={denom} /></b></div>
-              </div>
-            </Card>
-          )}
-          <Callout tone="calm" title={t("mw.honest.t")}>{t("mw.honest.b")}</Callout>
+          </details>
         </aside>
       </div>
     </Gate>
+  );
+}
+
+/** A payment signed in this browser that has no answer yet. The pair is watched meanwhile: once the tracker shows
+ *  exactly it, it is marked recorded and this line goes. Sending it again sends the same bytes (postAgain). */
+function Unanswered({ e, onSend }: { e: JournalEntry; onSend: () => void }) {
+  const t = useT();
+  const { vault } = useMw();
+  useNoteTracking(vault, e);
+  const never = e.sendAttempts === 0;
+  return (
+    <Callout tone="policy" title={t("mw.p2.pay.openT")}>
+      <p><b><Amt raw={amountOf(e)} denom={entryDenom(e)} /></b> · <span className="mono">{short(addressOf(String(e.meta.to ?? "")), 6, 4)}</span></p>
+      <p>{t(never ? "mw.p2.pay.openNew" : "mw.p2.pay.openB")}</p>
+      <div className="mw-actions">
+        <Key onClick={onSend}>{t(never ? "mw.p2.pay.sendIt" : "mw.p2.pay.resend")}</Key>
+        {never && <Key variant="quiet" onClick={() => void vault.journal.abandon(e.id)}>{t("mw.track.discard")}</Key>}
+      </div>
+    </Callout>
   );
 }
 

@@ -109,6 +109,8 @@ function PersonBody({ me, pk }: { me: string; pk: string }) {
       </header>
       {denoms.map((d) => <PaysYou key={d} pk={pk} denom={d} p={p} me={me} many={denoms.length > 1} />)}
       {payees.map((r) => <YouPaid key={r.entry.id} r={r} />)}
+      {/* not a payment request: Pay asks about this person's Basis wallet as for a key typed by hand */}
+      <Key size="lg" block icon="pay" to={`/wallet/mainnet/pay#k=${pk}`}>{t("mw.p2.pay.person")}</Key>
       {(pays || w) && (
         <section>
           <h2>{w ? t("mw.pw.who.name") : t("mw.pw.who.follow")}</h2>

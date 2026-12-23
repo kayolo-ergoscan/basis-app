@@ -13,7 +13,8 @@ import { R, net, useResource, useResources, useWatchList, type View } from "./da
 import { Amt, UNKNOWN_DENOM, amtText, entryDenom, servedDenoms, type EntryDenom } from "./denom";
 import { newestNotes } from "./Activity";
 import { pairsToAsk, payable, payerReserve, payerRows, readPair, takeOf, takeSum, type Payable, type PayerRow, type Reserves, type Take, type TakeSum } from "./people";
-import { useInbox, type Inbox } from "./useInbox";
+import type { Known } from "./Pick";
+import { useInbox, useInboxSeen, type Inbox } from "./useInbox";
 
 const PAIR_EVERY_MS = 120_000;
 
@@ -76,12 +77,12 @@ export function takeFrom(r: PayerRow, reserves: Reserves): { take: Take | null; 
 
 export interface OwnMoney { pay: Payable; gate: View<TrackedGate<TrackedReserve>>; listed: readonly TrackedReserve[] | null; pending: bigint }
 
-export function useOwnMoney(me: string): OwnMoney {
+export function useOwnMoney(me: string, enabled = true): OwnMoney {
   const { height, entries } = useMw();
   // the key's own reserve, never one planted under it (wallet-t3 P2: the reserve screen's rule, trackedGateOf)
-  const gate = useResource(R.trackedGate(me), { everyMs: 120_000 });
+  const gate = useResource(R.trackedGate(me), { everyMs: 120_000, enabled: enabled && !!me });
   // the list itself comes with the gate's answer (data.ts); asked on its own only when that did not bring it
-  const listed = useResource(R.reservesOf(me), { everyMs: 180_000, enabled: gate.at !== null || gate.problem !== null });
+  const listed = useResource(R.reservesOf(me), { everyMs: 180_000, enabled: enabled && (gate.at !== null || gate.problem !== null) });
   const creating = entries.find((e) => e.pub === me && blocksNewT1In(e, "erg"))?.state ?? null;
   const pay = useMemo(() => payable({ gate, listed: listed.value, entries, pub: me, height, creating }), [gate, listed.value, entries, me, height, creating]);
   return { pay, gate, listed: listed.value, pending: gate.value?.k === "own" ? gate.value.r.pendingRedemption : 0n };
@@ -144,31 +145,34 @@ function Line({ pk, name, sub, value, warn }: { pk: string; name: string | null;
   );
 }
 
+/** A payer in one line: how much of what they owe can be taken now, and what stands in the way. */
+export function payerSub(t: ReturnType<typeof useT>, r: PayerRow, reserves: Reserves, height: number | null): { sub: string; warn: boolean } {
+  const { take, reserve } = takeFrom(r, reserves);
+  const x = r.read;
+  if (x.k !== "note") {
+    return { warn: x.k === "failed" || x.k === "bad", sub: x.k === "reading" ? t("mw.pw.reading") : x.k === "skipped" ? t("mw.pw.row.skipped", { n: WATCH_POLLED }) : t(`mw.pw.row.${x.k}`) };
+  }
+  const v = x.view, a = take!;
+  let warn = false;
+  const parts: string[] = [];
+  if (v.outstanding === 0n) parts.push(t("mw.pw.row.taken"));
+  else if (a.why === "gone") { parts.push(t("mw.pw.row.gone")); warn = true; }
+  else if (a.why === "short") { parts.push(t("mw.pw.row.short", { amount: amtText(reserve?.collateral ?? 0n, r.denom) })); }
+  else if (a.why === "small") parts.push(t("mw.pw.row.small"));
+  else if (a.amount > 0n) parts.push(a.amount === v.outstanding ? t("mw.pw.row.can") : t("mw.pw.row.canPart", { amount: amtText(a.amount, r.denom) }));
+  if (v.stage !== "committed") parts.push(t("mw.pw.row.local"));
+  if (reserve && v.outstanding > 0n && reserveLife(reserve.refundHeight, height).kind === "refund") { parts.unshift(t("mw.pw.row.leaving")); warn = true; }
+  if (x.staleAt !== null) parts.push(t("mw.pw.staleShort", { at: clockOf(x.staleAt) }));
+  return { sub: parts.join(" · "), warn };
+}
+
 /** A payer: what they still owe you, and how much of it can be taken now. */
 export function PayerLine({ r, reserves }: { r: PayerRow; reserves: Reserves }) {
   const t = useT();
   const { height } = useMw();
-  const { take, reserve } = takeFrom(r, reserves);
-  const x = r.read;
-  let sub: string;
-  let warn = false;
-  if (x.k !== "note") {
-    warn = x.k === "failed" || x.k === "bad";
-    sub = x.k === "reading" ? t("mw.pw.reading") : x.k === "skipped" ? t("mw.pw.row.skipped", { n: WATCH_POLLED }) : t(`mw.pw.row.${x.k}`);
-  } else {
-    const v = x.view, a = take!;
-    const parts: string[] = [];
-    if (v.outstanding === 0n) parts.push(t("mw.pw.row.taken"));
-    else if (a.why === "gone") { parts.push(t("mw.pw.row.gone")); warn = true; }
-    else if (a.why === "short") { parts.push(t("mw.pw.row.short", { amount: amtText(reserve?.collateral ?? 0n, r.denom) })); }
-    else if (a.why === "small") parts.push(t("mw.pw.row.small"));
-    else if (a.amount > 0n) parts.push(a.amount === v.outstanding ? t("mw.pw.row.can") : t("mw.pw.row.canPart", { amount: amtText(a.amount, r.denom) }));
-    if (v.stage !== "committed") parts.push(t("mw.pw.row.local"));
-    if (reserve && v.outstanding > 0n && reserveLife(reserve.refundHeight, height).kind === "refund") { parts.unshift(t("mw.pw.row.leaving")); warn = true; }
-    if (x.staleAt !== null) parts.push(t("mw.pw.staleShort", { at: clockOf(x.staleAt) }));
-    sub = parts.join(" · ");
-  }
-  return <Line pk={r.pk} name={r.name} sub={sub} warn={warn} value={x.k === "note" ? <Amt raw={x.view.outstanding} denom={r.denom} tone={take && take.amount > 0n ? "up" : undefined} /> : "—"} />;
+  const { sub, warn } = payerSub(t, r, reserves, height);
+  const can = takeFrom(r, reserves).take;
+  return <Line pk={r.pk} name={r.name} sub={sub} warn={warn} value={r.read.k === "note" ? <Amt raw={r.read.view.outstanding} denom={r.denom} tone={can && can.amount > 0n ? "up" : undefined} /> : "—"} />;
 }
 
 /** Someone this key pays: how much in all, and how much of it is taken. */
@@ -187,4 +191,18 @@ export function leavingOf(reserve: TrackedReserve | null | undefined, height: nu
   if (!reserve || height === null) return null;
   const life = reserveLife(reserve.refundHeight, height);
   return life.kind === "refund" ? { open: life.clock.open, h: int(Number(life.clock.unlockAt)), days: blocksToDays(life.clock.blocksLeft) } : null;
+}
+
+/** Whom to offer on Pay: those this key paid (newest first), then the payers followed here and the ones on the signed
+ *  list, when it is here. Nothing is asked for it. */
+export function usePeople(me: string, watch: readonly WatchedIssuer[], notes: readonly JournalEntry[]): Known[] {
+  const list = useInboxSeen(me);
+  return useMemo(() => {
+    const out = new Map<string, Known>();
+    const add = (pk: string) => { if (pk && pk !== me && !out.has(pk)) out.set(pk, { pk, name: watch.find((w) => w.pk === pk)?.name ?? null }); };
+    for (const e of notes) add(String(e.meta.to ?? ""));
+    for (const w of watch) add(w.pk);
+    for (const i of list) add(i.issuer);
+    return [...out.values()];
+  }, [me, watch, notes, list]);
 }

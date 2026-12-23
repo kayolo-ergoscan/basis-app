@@ -7,21 +7,26 @@
 // Token notes (#issuer=…&d=sigusd, or the switch): the tracker's fee boxes pay the miner fee and the recipient's
 // 0.001 ERG box, and the receiver gets the tokens in full; every input box is read from /v1 (the reserve and each fee
 // box), L1 checks the token layout byte for byte (checkToken), L2 runs the token contract. The receiver needs no ERG.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useT } from "@/app/lang";
-import { AmountInput, Callout, Card, Field, Key, KeySeal, Ledger, Seg, Tag, blk, short } from "@/ui";
+import { AmountInput, Callout, Field, Key, Tag } from "@/ui";
 import {
   JsonSyntaxError, ShapeError, TOKEN_RECIPIENT_BOX_NANOERG, TrackerRefusal, checkNoteForRedemption, checkRedemption, checkRedemptionContract, denomDecimals, denomOfSlug, denomSymbol,
   TRACKER_NFT, loadContractAvl, parseBuildResponse, parseStoredNote, parseSubmitResponse, redemptionSubmitBody, signRedemption, signedBuildRequest, tokenIdOf,
   type CheckedRedemption, type ChainBoxes, type Denomination, type ErgoBox, type L2Result, type RedemptionExpectation,
 } from "@/mainnet/tx";
 import { REDEEM_FEE, REDEEM_MIN, ergRedeemMax, fragmentOf, noteView, parseUnits, payoutOf, redeemPrefill, redemptionInputIds, submitBodyOf, submitVerdict, tokenRedeemMax, unitsInput, type NoteView, type SubmitVerdict } from "@/mainnet/flows";
-import { buildScope, isVaultError, type JournalEntry, type MainnetVault } from "@/mainnet/vault";
+import { buildScope, isPublicKeyHex, isVaultError, type JournalEntry, type MainnetVault } from "@/mainnet/vault";
 import { localProblem, type Problem } from "@/mainnet/net";
 import { ContractXray } from "@/viz";
 import { useMw } from "./ctx";
-import { R, net, reserveRootOf, useResource, useWatchList } from "./data";
+import { R, net, reserveRootOf, useResource } from "./data";
+import { parseKeyInput } from "@/chain/ours";
+import { Chosen, KeyField, KnownList, addressOf, useShown, type Known } from "./Pick";
+import { payerSub, takeFrom, usePayers } from "./People";
+import { HistRow } from "./Home";
+import type { PayerRow } from "./people";
 import { EntryProgress } from "./send";
 import { ChainLink, CopyReport, Erg, FlowSteps, ProblemText, Steps, TimeHint, TxReview, ergText, useVaultError, type StepItem } from "./ui";
 import { Gate } from "./gate";
@@ -117,20 +122,31 @@ function RedeemProgress({ e, first }: { e: JournalEntry; first?: Submitted }) {
   );
 }
 
+/** A link that names another payer (or denomination) starts the screen anew; what is signed goes on in the journal. */
 export function RedeemScreen() {
+  const { hash } = useLocation();
+  return <RedeemForm key={hash} />;
+}
+
+function RedeemForm() {
   const t = useT();
   const { vault, state, me, height, entries } = useMw();
   const verr = useVaultError();
   const loc = useLocation();
-  const [list] = useWatchList(me?.pub ?? null);
   const fromHash = useMemo(() => (fragmentOf(loc.hash).issuer ?? "").toLowerCase(), [loc.hash]);
   // the denomination: a link's #…&d= first, else ?d= (the switch keeps it in this screen's state: the fragment stays)
   const [queryDenom] = useDenom();
   const [denom, setDenom] = useState<Denomination>(() => denomOfSlug(fragmentOf(loc.hash).d) ?? queryDenom);
   const tok = denom !== "erg";
   const minAmount = tok ? TOKEN_REDEEM_MIN : REDEEM_MIN;
-  const [issuer, setIssuer] = useState<string>(fromHash || list[0]?.pk || "");
-  useEffect(() => { if (!issuer && list[0]) setIssuer(list[0].pk); }, [issuer, list]);
+  // whom to take from: the link's payer, else the only one there is; with several the person chooses
+  const payers = usePayers(me?.pub ?? "");
+  const rows = useMemo(() => payers.rows.filter((r) => r.denom === denom), [payers.rows, denom]);
+  const [issuer, setIssuer] = useState<string>(isPublicKeyHex(fromHash) ? fromHash : "");
+  const [keyText, setKeyText] = useState("");
+  const chosen = useRef(false);
+  const only = rows.length === 1 && payers.inbox.state.k !== "reading" ? rows[0].pk : "";
+  useEffect(() => { if (!issuer && only && !chosen.current) setIssuer(only); }, [issuer, only]);
   const pair = useResource(me && issuer ? R.pair(issuer, me.pub, denom) : null, { everyMs: 120_000, enabled: !!issuer });
   const [amountText, setAmountText] = useState("");
   const [phase, setPhase] = useState<Phase>({ k: "idle" });
@@ -155,7 +171,7 @@ export function RedeemScreen() {
     // the amount the screen filled in follows the cap in ERG too, once the reserve's listing arrives (BA-06.3)
     const next = redeemPrefill({ capMax: cap?.max ?? null, amountText, prefilled, min: minAmount, token: true, decimals: denomDecimals(denom) });
     if (next) { setAmountText(next.amountText); setPrefilled(next.prefilled); }
-  }, [cap?.max]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cap?.max, issuer]); // eslint-disable-line react-hooks/exhaustive-deps
   const amount = parseUnits(amountText, denomDecimals(denom));
   const open = useMemo(() => (me ? entries.filter((e) => e.pub === me.pub && e.kind === "redeem" && (e.state !== "final" || Date.now() - e.updatedAt < 30 * 60_000) && e.state !== "abandoned") : []), [entries, me]);
   const pending = phase.k === "commit-pending";
@@ -164,6 +180,24 @@ export function RedeemScreen() {
 
   const stop = (at: Stage, p: Omit<Extract<Phase, { k: "stop" }>, "k" | "at">) => setPhase({ k: "stop", at, ...p });
 
+  // one action at a time, from the press itself: a second press before the next render does nothing
+  const busy = useRef(false);
+  const once = async (f: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    try { await f(); } finally { busy.current = false; }
+  };
+  const pick = (pk: string) => { chosen.current = true; setIssuer(pk); setKeyText(""); setAmountText(""); setPrefilled(""); setPhase({ k: "idle" }); };
+  const onKey = (text: string) => {
+    setKeyText(text);
+    const k = parseKeyInput(text, isPublicKeyHex);
+    if (k.ok && k.key !== me?.pub) pick(k.key);
+  };
+  const typed = parseKeyInput(keyText, isPublicKeyHex);
+  const keyErr = !keyText.trim() ? undefined : !typed.ok ? (typed.reason === "point" ? t("mw.recv.addPoint") : t(`mw.pay.to.${typed.reason}`)) : typed.key === me?.pub ? t("mw.pay.to.self") : undefined;
+  const nameOf = (pk: string) => payers.watch.find((w) => w.pk === pk)?.name ?? null;
+
+  const top = useShown(phase.k);
   const guard = (f: () => Promise<void>) => f().catch((e: unknown) => stop("build", { text: t("mw.err.shape"), rule: e instanceof Error ? e.message.slice(0, 300) : undefined }));
 
   /**
@@ -311,8 +345,10 @@ export function RedeemScreen() {
       }, { inputBoxes: phase.chain.inputs });
     } catch (e) { return stop("l2", { text: isVaultError(e) ? verr(e) : t("mw.red.signFailed"), atSigning: true }); }
     // recorded: from here on the entry tells what happened, never "nothing was signed"
-    const r = await submitEntry(vault, entry);
-    setPhase({ k: "sent", id: entry.id, warn: r.warn, first: r });
+    let r: Submitted | undefined;
+    // a send that threw (the browser's storage, say): the entry stays signed, with «Submit again» under it
+    try { r = await submitEntry(vault, entry); } catch { r = undefined; }
+    setPhase({ k: "sent", id: entry.id, warn: r?.warn, first: r });
   }
 
   const stageItems = (at: Stage, failed: boolean): StepItem[] => STAGES.map((s, i) => ({
@@ -321,147 +357,197 @@ export function RedeemScreen() {
   const sentEntry = phase.k === "sent" ? entries.find((e) => e.id === phase.id) ?? null : null;
   const ok = amount !== null && view !== null && amount >= minAmount && amount <= maxNow;
 
+  // what stands in the way with this payer (leaving with the deposit, no deposit): said on the form too, not in the list only
+  const row = rows.find((x) => x.pk === issuer);
+  const standing = row ? payerSub(t, row, payers.reserves, height) : null;
+  const inbox = payers.inbox.state.k;
+  const nobody = payers.inbox.state.k === "list" && payers.inbox.state.list.refused === 0;
+  const recent = entries.filter((e) => me && e.pub === me.pub && e.kind === "redeem").slice(0, 5);
+  // those with something to take come first, the order of the list otherwise
+  const canOf = (r: PayerRow) => takeFrom(r, payers.reserves).take?.amount ?? 0n;
+  const people: Known[] = [...rows.filter((r) => canOf(r) > 0n), ...rows.filter((r) => canOf(r) === 0n)].map((r) => {
+    const x = payerSub(t, r, payers.reserves, height);
+    const can = canOf(r);
+    return { pk: r.pk, name: r.name, sub: <span className={x.warn ? "warn" : undefined}>{x.sub}</span>, value: r.read.k === "note" ? <Amt raw={can} denom={denom} tone={can > 0n ? "up" : undefined} /> : "—" };
+  });
+  const l1 = phase.k === "review" ? phase.l1 : null;
+  const still = phase.k === "working" || phase.k === "sending" || pending;
+
   return (
     <Gate vault={vault} state={state}>
-      <div className="mw-grid">
-        <div className="mw-main">
-          <header className="mw-screen-h">
-            <h1 className="t-h2">{t("mw.red.h")}</h1>
-            <p className="t-lede">{tok ? t("mw.dn.redLede", { sym: denomSymbol(denom) }) : t("mw.red.lede")}</p>
-            <DenomSwitch note value={denom} onChange={(d) => { setDenom(d); setAmountText(""); setPhase({ k: "idle" }); }} disabled={phase.k === "working" || phase.k === "review" || phase.k === "sending"} />
+      <div className="pw-flow">
+        <div className="pw-flow-m" ref={top}>
+          <header className="pw-head">
+            <h1>{t("mw.red.h")}</h1>
+            <p>{tok ? t("mw.dn.redLede", { sym: denomSymbol(denom) }) : t("mw.red.lede")}</p>
+            <DenomSwitch note value={denom} onChange={(d) => { setDenom(d); setAmountText(""); setPrefilled(""); setPhase({ k: "idle" }); }} disabled={phase.k === "working" || phase.k === "review" || phase.k === "sending"} />
             <FlowSteps at={phase.k === "sent" ? 2 : phase.k === "review" || phase.k === "sending" ? 1 : 0} />
           </header>
+          {/* what is under way, from the journal: it goes on after the tab was closed */}
           {open.filter((e) => e.id !== (phase.k === "sent" ? phase.id : "")).map((e) => (
-            <Card key={e.id} title={t("mw.red.progressT", { amount: entryAmtText(t, BigInt(String(e.meta.amount ?? "0")), entryDenom(e)) })}><RedeemProgress e={e} /></Card>
+            <section key={e.id} className="pw-sum"><h2>{t("mw.red.progressT", { amount: entryAmtText(t, BigInt(String(e.meta.amount ?? "0")), entryDenom(e)) })}</h2><RedeemProgress e={e} /></section>
           ))}
           <Gate vault={vault} state={state} unlocked why={t("mw.red.unlockWhy")}>
-            <Card title={t("mw.red.formT")}>
-              {phase.k === "sent" && sentEntry ? (
-                <div className="mw-form">
-                  {phase.warn && <Callout tone="calm">{t("mw.red.idWarn")}</Callout>}
-                  <RedeemProgress e={sentEntry} first={phase.first} />
-                  <Key onClick={() => setPhase({ k: "idle" })}>{t("mw.red.another")}</Key>
-                </div>
-              ) : phase.k === "review" ? (
-                <div className="mw-form">
-                  <TxReview tx={phase.l1.build.unsigned} inputs={phase.chain.inputs} dataInputs={phase.chain.dataInputs} signers={[me!.pub]} height={phase.tip + 1} txId={phase.l1.txId}
-                    rows={phase.l1.token ? [
-                      { label: t("mw.red.rowAmount"), value: <Amt raw={phase.l1.expect.amount} denom={phase.l1.denom} /> },
-                      { label: t("mw.dn.redBox"), sub: t("mw.dn.redBoxSub"), value: <Erg nano={phase.l1.payoutErg} /> },
-                      { label: t("mw.red.rowFee"), sub: t("mw.dn.redFeeSub"), value: <Erg nano={phase.l1.fee} /> },
+            {phase.k === "sent" && sentEntry ? (
+              <section className="pw-sum" data-shown="">
+                <h2>{t("mw.red.progressT", { amount: entryAmtText(t, BigInt(String(sentEntry.meta.amount ?? "0")), entryDenom(sentEntry)) })}</h2>
+                {phase.warn && <Callout tone="calm">{t("mw.red.idWarn")}</Callout>}
+                <RedeemProgress e={sentEntry} first={phase.first} />
+                {sentEntry.state !== "signed" && sentEntry.state !== "failed" && sentEntry.state !== "final" && <p className="pw-help">{t("mw.p2.red.next3")}</p>}
+                <Key onClick={() => { setAmountText(""); setPrefilled(""); setPhase({ k: "idle" }); }}>{t("mw.red.another")}</Key>
+              </section>
+            ) : phase.k === "review" && l1 ? (
+              /* everything here is read from the checked transaction `l1`, the object sign() signs, never from the fields */
+              <section className="pw-sum pw-check" data-shown="">
+                <h2>{t("mw.p2.red.reviewT")}</h2>
+                <p>{t("mw.p2.red.arrives")}</p>
+                <div className="pw-big"><Amt raw={l1.payout} denom={l1.denom} tone="up" /></div>
+                <p className="mono mw-break pw-addr">{addressOf(l1.expect.recipient)}</p>
+                <Chosen pk={l1.expect.issuer} name={nameOf(l1.expect.issuer)}><small>{t("mw.p2.red.who")}</small></Chosen>
+                <dl className="pw-lines">
+                  <div><dt>{t("mw.p2.red.sum")}</dt><dd><Amt raw={l1.expect.amount} denom={l1.denom} /></dd></div>
+                  {l1.token && <div><dt>{t("mw.dn.redBox")}<small>{t("mw.dn.redBoxSub")}</small></dt><dd><Erg nano={l1.payoutErg} /></dd></div>}
+                  <div><dt>{t("mw.p2.red.fee")}<small>{t(l1.token ? "mw.dn.redFeeSub" : "mw.red.rowFeeSub")}</small></dt><dd><Erg nano={l1.fee} /></dd></div>
+                </dl>
+                <p className="t-small"><Tag tone="ok" glyph="✓">L1</Tag> <Tag tone="ok" glyph="✓">L2</Tag> {t("mw.red.checked", { n: phase.l2.eval?.checks.length ?? 0 })}</p>
+                {l1.token && <p className="t-small">{t("mw.dn.redPaysB", { sym: l1.token.symbol, n: l1.feeInputs })}</p>}
+                <p className="pw-help">{t("mw.red.reserveAfter", { v: l1.token ? amtText(l1.reserveAfter.tokens[1]?.amount ?? 0n, l1.denom) : ergText(l1.reserveAfter.value) })}</p>
+                <details className="pw-small">
+                  <summary>{t("mw.p2.red.details")}</summary>
+                  <TxReview tx={l1.build.unsigned} inputs={phase.chain.inputs} dataInputs={phase.chain.dataInputs} signers={[me!.pub]} height={phase.tip + 1} txId={l1.txId}
+                    rows={l1.token ? [
+                      { label: t("mw.red.rowAmount"), value: <Amt raw={l1.expect.amount} denom={l1.denom} /> },
+                      { label: t("mw.dn.redBox"), sub: t("mw.dn.redBoxSub"), value: <Erg nano={l1.payoutErg} /> },
+                      { label: t("mw.red.rowFee"), sub: t("mw.dn.redFeeSub"), value: <Erg nano={l1.fee} /> },
                     ] : [
-                      { label: t("mw.red.rowAmount"), value: <Erg nano={phase.l1.expect.amount} /> },
-                      { label: t("mw.red.rowFee"), sub: t("mw.red.rowFeeSub"), value: <Erg nano={phase.l1.fee} sign="owe" /> },
+                      { label: t("mw.red.rowAmount"), value: <Erg nano={l1.expect.amount} /> },
+                      { label: t("mw.red.rowFee"), sub: t("mw.red.rowFeeSub"), value: <Erg nano={l1.fee} sign="owe" /> },
                     ]}
-                    sum={{ label: t("mw.red.rowPayout"), value: <Amt raw={phase.l1.payout} denom={phase.l1.denom} tone="up" />, tone: "up" }}
+                    sum={{ label: t("mw.red.rowPayout"), value: <Amt raw={l1.payout} denom={l1.denom} tone="up" />, tone: "up" }}
                     extra={(
                       <>
-                        <p className="t-small"><Tag tone="ok" glyph="✓">L1</Tag> <Tag tone="ok" glyph="✓">L2</Tag> {t("mw.red.checked", { n: phase.l2.eval?.checks.length ?? 0 })}</p>
-                        <p className="t-small mw-dim">{t("mw.red.reserveAfter", { v: phase.l1.token ? amtText(phase.l1.reserveAfter.tokens[1]?.amount ?? 0n, phase.l1.denom) : ergText(phase.l1.reserveAfter.value) })}</p>
-                        {phase.l1.token && <p className="t-small">{t("mw.dn.redPaysB", { sym: phase.l1.token.symbol, n: phase.l1.feeInputs })}</p>}
                         <button type="button" className="textlink t-small" aria-expanded={showXray} onClick={() => setShowXray(!showXray)}>{showXray ? t("mw.red.hideXray") : t("mw.red.showXray")}</button>
                         {showXray && phase.l2.eval && <ContractXray evaluation={phase.l2.eval} mode="compact" title={t("mw.red.xrayT")} />}
                       </>
                     )} />
-                  <Key variant="metal" hold block onAct={() => void sign()}>{t("mw.red.hold", { amount: amtText(phase.l1.payout, phase.l1.denom) })}</Key>
-                  <Key variant="quiet" onClick={() => setPhase({ k: "idle" })}>{t("mw.cancel")}</Key>
-                </div>
-              ) : (
-                <div className="mw-form">
-                  {list.length === 0 && !issuer ? (
-                    <Callout tone="info" title={t("mw.red.noIssuersT")}>
-                      <p>{t("mw.red.noIssuersB")}</p>
-                      <Key to="/wallet/mainnet/receive" icon="request">{t("mw.nav.receive")}</Key>
-                    </Callout>
+                </details>
+                <Key variant="metal" size="lg" hold block onAct={() => void once(sign)}>{t("mw.red.hold", { amount: amtText(l1.payout, l1.denom) })}</Key>
+                <Key variant="quiet" onClick={() => setPhase({ k: "idle" })}>{t("mw.cancel")}</Key>
+              </section>
+            ) : (
+              <div className="pw-steps">
+                <section>
+                  <h2>{t("mw.p2.red.who")}</h2>
+                  {issuer ? (
+                    <Chosen pk={issuer} name={nameOf(issuer)} onChange={still ? undefined : () => pick("")}>
+                      {view && <small>{t("mw.red.noteLine", { total: amtText(view.total, denom), redeemed: amtText(view.redeemed, denom), now: amtText(view.redeemableNow, denom) })}</small>}
+                      {standing?.warn && <small className="warn">{standing.sub}</small>}
+                      {pair.value === null && pair.at !== null && !pair.problem && <small className="warn">{t("mw.recv.noNote")}</small>}
+                    </Chosen>
                   ) : (
                     <>
-                      {list.length > 1 && (
-                        <Seg ariaLabel={t("mw.red.issuerAria")} value={issuer} onChange={(v) => { setIssuer(v); setAmountText(""); setPhase({ k: "idle" }); }}
-                          options={list.slice(0, 6).map((w) => ({ value: w.pk, label: w.name ?? short(w.pk, 4, 4) }))} />
-                      )}
-                      {issuer && (
-                        <div className="mw-filecard">
-                          <KeySeal pk={issuer} size="sm" />
-                          <div>
-                            <div className="label">{t("mw.recv.issuer")}</div>
-                            <div className="mono t-small mw-break">{issuer}</div>
-                            {view && <div className="t-small">{t("mw.red.noteLine", { total: amtText(view.total, denom), redeemed: amtText(view.redeemed, denom), now: amtText(view.redeemableNow, denom) })}</div>}
-                          </div>
-                        </div>
-                      )}
-                      {view && view.redeemableNow < minAmount && <Callout tone="calm">{view.stage === "committed" ? t("mw.red.nothing") : t(`mw.recv.wait.${view.stage}`)} <TimeHint k="note" /></Callout>}
-                      <Field label={tok ? t("mw.dn.redAmount", { sym: denomSymbol(denom) }) : t("mw.red.amount")} help={tok ? t("mw.dn.redAmountHelp", { min: amtText(minAmount, denom) }) : t("mw.red.amountHelp", { min: ergText(REDEEM_MIN), fee: ergText(REDEEM_FEE) })}
-                        error={amountText && (amount === null || (view && (amount > maxNow || amount < minAmount))) ? t("mw.red.amountBad", { min: amtText(minAmount, denom), max: amtText(maxNow, denom) }) : undefined}>
-                        <AmountInput value={amountText} onChange={setAmountText} unit={denomSymbol(denom)} max={view ? { label: t("mw.red.all"), disabled: !cap, onMax: () => { if (cap) setAmountText(unitsInput(cap.max, denomDecimals(denom))); } } : undefined} />
-                      </Field>
-                      {view && tok && !cap && <p className="t-small mw-dim">{t("mw.dn.redCapUnknown", { sym: denomSymbol(denom) })}</p>}
-                      {cap?.keptOne && listed && !tok && <p className="t-small mw-dim">{t("mw.red.keepBox", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom) })}{listed.pendingRedemption > 0n && <> {t("mw.dn.redPending", { pending: amtText(listed.pendingRedemption, denom) })}</>}</p>}
-                      {cap?.keptOne && listed && tok && <p className="t-small mw-dim">{t("mw.dn.redKeepOne", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom), sym: denomSymbol(denom) })}{listed.pendingRedemption > 0n && <> {t("mw.dn.redPending", { pending: amtText(listed.pendingRedemption, denom) })}</>}</p>}
-                      {amount !== null && amount >= minAmount && (tok
-                        ? <p className="t-body">{t("mw.red.payout")} <b><Amt raw={amount} denom={denom} tone="up" /></b> <span className="t-small mw-dim">{t("mw.dn.redPayoutWhy", { erg: ergText(TOKEN_RECIPIENT_BOX_NANOERG) })}</span></p>
-                        : <p className="t-body">{t("mw.red.payout")} <b><Erg nano={payoutOf(amount)} tone="up" /></b> <span className="t-small mw-dim">{t("mw.red.payoutWhy", { fee: ergText(REDEEM_FEE) })}</span></p>)}
-                      {phase.k === "working" && <Steps label={t("mw.red.stepsAria")} items={stageItems(phase.at, false)} />}
-                      {phase.k === "commit-pending" && (
-                        <Callout tone="calm" title={t("mw.red.commitT")}>
-                          {t("mw.red.commitB")} {phase.tx && <ChainLink kind="tx" id={phase.tx} />}
-                          <span className="mw-reason">{t("mw.red.commitAuto")}</span>
-                        </Callout>
-                      )}
-                      {phase.k === "waiting-chain" && (
-                        <Callout tone="calm" title={t("mw.red.waitT")}>
-                          {t("mw.red.waitB")} {phase.txId && <ChainLink kind="tx" id={phase.txId} />}
-                          <span className="mw-reason">{t("mw.time.redeem")}</span>
-                        </Callout>
-                      )}
-                      {phase.k === "stop" && (
-                        <>
-                          <Steps label={t("mw.red.stepsAria")} items={stageItems(phase.at, true)} />
-                          <Callout tone="alarm" title={t("mw.red.stopT")}>
-                            {phase.problem ? <ProblemText p={phase.problem} what="build" /> : phase.text}
-                            {phase.rule && <span className="mw-reason">{t("mw.rule")} <code>{phase.rule}</code></span>}
-                            <span className="mw-reason">{phase.atSigning ? t("mw.nothingSent") : t("mw.nothingSigned")}</span>
-                            {phase.report && <span className="mw-actions"><CopyReport text={phase.report} label={t("mw.red.copyBuild")} /></span>}
-                          </Callout>
-                          {phase.l2?.eval && <ContractXray evaluation={phase.l2.eval} focus={phase.l2.rule ? [phase.l2.rule] : undefined} mode="compact" title={t("mw.red.xrayT")} />}
-                        </>
-                      )}
-                      <Key variant="primary" block disabled={!ok || phase.k === "working" || phase.k === "sending" || pending} onClick={() => void guard(() => prepare())}>
-                        {phase.k === "working" ? t(`mw.red.stage.${phase.at}`) : phase.k === "sending" ? t("mw.red.sending") : t("mw.red.prepare")}
-                      </Key>
-                      <p className="t-small mw-dim">{t("mw.red.prepareHint")}</p>
+                      {people.length === 0 && (inbox === "reading" ? <p className="pw-help">{t("mw.pw.reading")}</p>
+                        : inbox === "failed" ? <p className="pw-help warn">{t("mw.pw.take.failed")}</p>
+                          : (
+                            <div className="pw-none">
+                              {/* «nobody» is said only by the whole signed list; without it a payer comes from a receipt */}
+                              <p><b>{t(nobody ? "mw.p2.red.empty" : "mw.red.noIssuersT")}</b></p>
+                              <p>{t(nobody ? "mw.p2.red.emptyB" : "mw.red.noIssuersB")}</p>
+                              <Key to="/wallet/mainnet/receive" icon="request">{t("mw.nav.receive")}</Key>
+                            </div>
+                          ))}
+                      {people.length > 0 && !payers.sum.whole && inbox !== "reading" && <p className="pw-help">{t("mw.pw.list.part")}</p>}
+                      <KnownList people={people} onPick={pick} label={t("mw.p2.red.who")} />
+                      <KeyField text={keyText} onText={onKey} label={t("mw.p2.pick.keyL")} help={t("mw.p2.pick.keyHelp")} error={keyErr} />
                     </>
                   )}
-                </div>
-              )}
-            </Card>
+                </section>
+                {issuer && (
+                  <>
+                    <section>
+                      <h2>{t("mw.p2.pay.much")}</h2>
+                      {view && view.redeemableNow < minAmount && <Callout tone="calm">{view.stage === "committed" ? t("mw.red.nothing") : t(`mw.recv.wait.${view.stage}`)} <TimeHint k="note" /></Callout>}
+                      <Field label={tok ? t("mw.dn.redAmount", { sym: denomSymbol(denom) }) : t("mw.red.amount")} help={tok ? t("mw.dn.redAmountHelp", { min: amtText(minAmount, denom) }) : t("mw.red.amountHelp", { min: ergText(REDEEM_MIN), fee: ergText(REDEEM_FEE) })}
+                        error={amountText && !(view && maxNow < minAmount) && (amount === null || (view && (amount > maxNow || amount < minAmount))) ? t("mw.red.amountBad", { min: amtText(minAmount, denom), max: amtText(maxNow, denom) }) : undefined}>
+                        <AmountInput value={amountText} onChange={setAmountText} unit={denomSymbol(denom)} max={view ? { label: t("mw.red.all"), disabled: !cap, onMax: () => { if (cap) setAmountText(unitsInput(cap.max, denomDecimals(denom))); } } : undefined} />
+                      </Field>
+                      {view && tok && !cap && <p className="pw-help">{t("mw.dn.redCapUnknown", { sym: denomSymbol(denom) })}</p>}
+                      {cap?.keptOne && listed && <p className="pw-help">{tok ? t("mw.dn.redKeepOne", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom), sym: denomSymbol(denom) }) : t("mw.red.keepBox", { max: amtText(maxNow, denom), left: amtText(listed.collateral, denom) })}{listed.pendingRedemption > 0n && <> {t("mw.dn.redPending", { pending: amtText(listed.pendingRedemption, denom) })}</>}</p>}
+                      {amount !== null && amount >= minAmount && (!view || amount <= maxNow) && (
+                        <dl className="pw-lines">
+                          <div><dt>{t("mw.p2.red.fee")}<small>{tok ? t("mw.dn.redFeeSub") : t("mw.red.rowFeeSub")}</small></dt><dd>{tok ? t("mw.dn.feeTracker") : <Erg nano={REDEEM_FEE} />}</dd></div>
+                          <div><dt>{t("mw.p2.red.arrives")}{tok && <small>{t("mw.dn.redPayoutWhy", { erg: ergText(TOKEN_RECIPIENT_BOX_NANOERG) })}</small>}</dt><dd><Amt raw={tok ? amount : payoutOf(amount)} denom={denom} tone="up" /></dd></div>
+                        </dl>
+                      )}
+                    </section>
+                    {phase.k === "working" && <Steps label={t("mw.red.stepsAria")} items={stageItems(phase.at, false)} />}
+                    {phase.k === "commit-pending" && (
+                      <Callout tone="calm" title={t("mw.red.commitT")}>
+                        {t("mw.red.commitB")} {phase.tx && <ChainLink kind="tx" id={phase.tx} />}
+                        <span className="mw-reason">{t("mw.red.commitAuto")}</span>
+                      </Callout>
+                    )}
+                    {phase.k === "waiting-chain" && (
+                      <Callout tone="calm" title={t("mw.red.waitT")}>
+                        {t("mw.red.waitB")} {phase.txId && <ChainLink kind="tx" id={phase.txId} />}
+                        <span className="mw-reason">{t("mw.time.redeem")}</span>
+                      </Callout>
+                    )}
+                    {phase.k === "stop" && (
+                      <div className="pw-steps" data-shown="">
+                        <Steps label={t("mw.red.stepsAria")} items={stageItems(phase.at, true)} />
+                        <Callout tone="alarm" title={t("mw.red.stopT")}>
+                          {phase.problem ? <ProblemText p={phase.problem} what="build" /> : phase.text}
+                          {phase.rule && <span className="mw-reason">{t("mw.rule")} <code>{phase.rule}</code></span>}
+                          <span className="mw-reason">{phase.atSigning ? t("mw.nothingSent") : t("mw.nothingSigned")}</span>
+                          {phase.report && <span className="mw-actions"><CopyReport text={phase.report} label={t("mw.red.copyBuild")} /></span>}
+                        </Callout>
+                        {phase.l2?.eval && <ContractXray evaluation={phase.l2.eval} focus={phase.l2.rule ? [phase.l2.rule] : undefined} mode="compact" title={t("mw.red.xrayT")} />}
+                      </div>
+                    )}
+                    <Key variant="primary" size="lg" block disabled={!ok || still} onClick={() => void once(() => guard(() => prepare()))}>
+                      {phase.k === "working" ? t(`mw.red.stage.${phase.at}`) : phase.k === "sending" ? t("mw.red.sending") : t("mw.red.prepare")}
+                    </Key>
+                    <p className="pw-help">{t("mw.p2.red.still")}</p>
+                  </>
+                )}
+              </div>
+            )}
           </Gate>
-          {pair.problem && <p className="t-small"><ProblemText p={pair.problem} what="read" /></p>}
+          {pair.problem && <p className="pw-help"><ProblemText p={pair.problem} what="read" /></p>}
         </div>
-        <aside className="mw-side">
-          <Card title={t("mw.red.howT")}>
+        <aside className="pw-flow-s">
+          <section>
+            <h2>{t("mw.p2.red.nextT")}</h2>
+            <ol className="mw-facts">
+              <li>{t("mw.p2.red.next1")}</li>
+              <li>{t("mw.p2.red.next2")}</li>
+              <li>{t("mw.p2.red.next3")}</li>
+            </ol>
+          </section>
+          {recent.length > 0 && (
+            <section>
+              <h2>{t("mw.red.recentT")}</h2>
+              <ul className="mw-hrows">{recent.map((e) => <HistRow key={e.id} e={e} />)}</ul>
+              <p className="pw-help"><Link className="pw-link" to="/wallet/mainnet/activity">{t("mw.nav.activity")}</Link></p>
+            </section>
+          )}
+          <details className="pw-small">
+            <summary>{t("mw.red.howT")}</summary>
             <ul className="mw-facts">
+              <li>{t("mw.red.prepareHint")}</li>
               <li>{t("mw.red.how1")}</li>
               <li>{t("mw.red.how2")}</li>
               <li>{t("mw.red.how3")}</li>
               <li>{tok ? t("mw.dn.redHow4", { sym: denomSymbol(denom) }) : t("mw.red.how4", { fee: ergText(REDEEM_FEE) })}</li>
             </ul>
-            <TimeHint k="redeem" />
-          </Card>
-          <Card title={t("mw.red.recentT")}>
-            {entries.filter((e) => me && e.pub === me.pub && e.kind === "redeem").slice(0, 5).map((e) => (
-              <p key={e.id} className="t-small mw-row-line">
-                <span>{t(`mw.state.${e.state}`)}</span> <Amt raw={BigInt(String(e.meta.payout ?? "0"))} denom={entryDenom(e)} /> {e.txId && <ChainLink kind="tx" id={e.txId} />}
-                {e.inclusionHeight !== null && <span className="mw-dim"> · {blk(e.inclusionHeight)}</span>}
-              </p>
-            ))}
-            <p className="t-small mw-dim"><Link className="textlink" to="/wallet/mainnet/activity">{t("mw.nav.activity")}</Link></p>
-          </Card>
-          {tok
-            ? <Ledger rows={[{ label: t("mw.red.feeL"), value: <span className="t-small">{t("mw.dn.feeTracker")}</span> }, { label: t("mw.red.minL"), value: <Amt raw={minAmount} denom={denom} /> }]} />
-            : <Ledger rows={[{ label: t("mw.red.feeL"), value: <Erg nano={REDEEM_FEE} /> }, { label: t("mw.red.minL"), value: <Erg nano={REDEEM_MIN} /> }]} />}
+            <dl className="pw-lines">
+              <div><dt>{t("mw.red.feeL")}</dt><dd>{tok ? t("mw.dn.feeTracker") : <Erg nano={REDEEM_FEE} />}</dd></div>
+              <div><dt>{t("mw.red.minL")}</dt><dd><Amt raw={minAmount} denom={denom} /></dd></div>
+            </dl>
+          </details>
         </aside>
       </div>
     </Gate>
   );
 }
-

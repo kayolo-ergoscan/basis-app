@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useT } from "@/app/lang";
 import { TRACKER_NFT, signInbox, type InboxToken } from "@/mainnet/tx";
 import { localProblem, type Problem } from "@/mainnet/net";
-import { isVaultError } from "@/mainnet/vault";
+import { isVaultError, type MainnetVault } from "@/mainnet/vault";
 import { useMw } from "./ctx";
 import { net, resource, useResource, type Resource } from "./data";
 import { useVaultError } from "./ui";
@@ -163,4 +163,22 @@ export function useInbox(me: string | null): Inbox {
   else if (ready && me && !settled.has(me)) s = { k: "reading" };
   else s = { k: "ask" };
   return { state: s, show, forget, loading: snap.loading || step.k === "working", until: has && me ? Number(tokens.get(me)?.until ?? 0) || null : null };
+}
+
+const NOBODY: readonly InboxItem[] = Object.freeze([]);
+/** The list as this tab already has it (nothing is signed or asked). */
+export function useInboxSeen(me: string): readonly InboxItem[] {
+  const v = useResource(me ? res(me) : null, { enabled: false }).value;
+  return v?.k === "list" ? v.items : NOBODY;
+}
+
+/** The key was locked: this tab's signatures and lists go. The next unlock signs anew. A no-op when none is here. */
+export function lockInbox(): void { leaveInbox(null); }
+
+const watched = new WeakSet<object>();
+/** Drops them at every lock of this vault, whether or not a wallet screen is open. */
+export function lockInboxWith(v: Pick<MainnetVault, "subscribe" | "getState">): void {
+  if (watched.has(v)) return;
+  watched.add(v);
+  v.subscribe(() => { if (v.getState().status === "locked") lockInbox(); });
 }

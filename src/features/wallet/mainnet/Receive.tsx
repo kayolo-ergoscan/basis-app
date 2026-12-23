@@ -185,6 +185,7 @@ export function ReceiveScreen() {
 function ReceiveBody({ me }: { me: { pub: string; address: string } }) {
   const t = useT();
   const loc = useLocation();
+  const { vault, state } = useMw();
   const payers = usePayers(me.pub);
   const [denom, setDenom] = useDenom();
   const [amountText, setAmountText] = useState("");
@@ -231,7 +232,7 @@ function ReceiveBody({ me }: { me: { pub: string; address: string } }) {
         <p className="pw-say">{t("mw.pw.get.note")}</p>
       </div>
       <div className="pw-side">
-        <Incoming p={payers} />
+        {state.status === "locked" ? <UnlockCard vault={vault} state={state} why={t("mw.p2.lock.b")} /> : <Incoming p={payers} />}
         <section>
           <h2>{t("mw.recv.moreT")}</h2>
           <Fold title={t("mw.pw.get.erg")} hint={t("mw.pw.get.ergHint")}>

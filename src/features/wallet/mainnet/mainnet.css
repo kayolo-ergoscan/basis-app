@@ -407,11 +407,38 @@ a.mw-hrow:focus-visible { box-shadow: var(--focus-halo); }
 .pw-lines dd { margin: 0; font-weight: 620; color: var(--ink); text-align: right; }
 .pw-more section > .key { margin-top: 14px; }
 
+/* paying and taking: one column, the facts beside it on a wide screen; and the locked wallet */
+.pw-flow { display: grid; gap: 34px; min-width: 0; }
+.pw-flow-m, .pw-flow-s { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.pw-flow-s { gap: 28px; }
+.pw-flow :where(h2), .pw-lockscreen :where(h1) { margin: 0; font: 620 20px/1.25 var(--f-ui); letter-spacing: -.015em; color: var(--ink); }
+.pw-flow-s h2 { font-size: 16px; }
+.pw-flow-s section, .pw-steps, .pw-steps > section { display: grid; gap: 12px; min-width: 0; }
+.pw-steps { gap: 28px; }
+.pw-flow .warn { color: var(--alarm); }
+.pw-check { gap: 12px; }
+.pw-flow [data-shown] { scroll-margin-top: 90px; }
+.pw-flow .pw-lines dt small { display: block; margin-top: 2px; font-size: 13px; color: var(--ink-3); }
+.pw-flow .pw-small .mw-facts { margin-top: 10px; }
+.pw-sum .pw-addr { font-family: var(--f-mono); font-size: 13px; }
+.pw-chosen { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 18px; background: var(--well); }
+.pw-chosen > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.pw-chosen b { font: 600 16px/1.25 var(--f-ui); color: var(--ink); overflow-wrap: anywhere; }
+.pw-chosen span { font-size: 13px; line-height: 1.4; color: var(--ink-2); }
+.pw-chosen small { font: 400 14px/1.4 var(--f-ui); color: var(--ink-3); }
+button.pw-row { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
+.pw-pick-all { margin-top: 10px; }
+.pw-scan { display: grid; gap: 10px; justify-items: start; }
+.pw-scan video { width: 100%; max-height: 320px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 18px; background: var(--well); }
+.pw-lockscreen { display: grid; gap: 18px; max-width: 480px; }
+.pw-lockscreen h1 { font-size: 26px; }
+
 /* the top row: the menu, the sign that this is real ERG, the key and its lock */
 .pw-real { font: 600 13px/1.2 var(--f-ui); color: var(--metal-ink); white-space: nowrap; }
 .mw-top.has-key .mw-nav { margin: 0; }
 .mw-top.has-key .mw-nav a svg { width: 16px; height: 16px; }
 @media (min-width: 900px) {
+  .pw-flow { grid-template-columns: minmax(0, 560px) minmax(0, 400px); gap: 72px; padding-top: 12px; }
   .pw-home { grid-template-columns: 400px minmax(0, 1fr); gap: 64px; padding-top: 12px; }
   .pw-people { max-width: 760px; }
   .pw-recv { grid-template-columns: 420px minmax(0, 1fr); gap: 64px; padding-top: 12px; }
