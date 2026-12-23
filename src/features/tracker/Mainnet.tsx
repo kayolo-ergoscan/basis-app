@@ -84,6 +84,7 @@ export function TrackerAnswer({ v }: { v: OurView }) {
       <p className="trs-last">
         <span>{t("tracker.s.last")}</span>
         <b>{v.age !== null ? t("tracker.s.ago", { ago: htime(v.age, t.lang) }) : t(v.status === "connecting" ? "tracker.s.wait" : "tracker.s.unknown")}</b>
+        {v.status === "live" && <small>{t("tracker.s.pace")}</small>}
       </p>
       <p className="trs-fresh"><Answer v={v} /></p>
     </div>
