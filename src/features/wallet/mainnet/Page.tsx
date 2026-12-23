@@ -11,7 +11,6 @@ import { typo } from "@/content";
 import { Callout, ErrorState, Icon, Key, KeySeal, Loading, Page, short, useLight } from "@/ui";
 import { p2pkTree } from "@/mainnet/tx";
 import { setMainnetPubMarker } from "@/mainnet/key-markers";
-import { WalletModeSwitch } from "../ModeSwitch";
 import strings from "./strings";
 import { MwCtx, type MwContext } from "./ctx";
 import { R, useJournal, useJournalWatcher, useResource, useVault, useVaultState, warmScreen } from "./data";
@@ -21,7 +20,7 @@ import { leaveInbox, lockInbox, lockInboxWith } from "./useInbox";
 import { LockedScreen, hiddenWhenLocked } from "./Locked";
 import { HomeScreen } from "./Home";
 import { DenomGuard } from "./denom";
-import { StartScreen } from "./Start";
+import { StartScreen, made } from "./Start";
 import { FundScreen } from "./Fund";
 import { ReserveScreen } from "./Reserve";
 import { TopUpScreen } from "./TopUp";
@@ -112,8 +111,8 @@ export function TopBar({ ctx }: { ctx: MwContext | null }) {
   return (
     <div className={ctx && key ? "mw-top has-key" : "mw-top"}>
       <div className="mw-top-l">
-        {/* no key yet: the switch between the two wallets; with one, the menu (the sandbox is under «More») */}
-        {ctx && key ? <><MwNav /><span className="pw-real">{t("mw.pw.real")}</span></> : <WalletModeSwitch mode="mainnet" />}
+        {/* no key yet: only the sign that this is real ERG (the sandbox is a line beside the form); with one, the menu */}
+        {ctx && key ? <><MwNav /><span className="pw-real">{t("mw.pw.real")}</span></> : <span className="pw-real">{t("mw.pw.real")}</span>}
       </div>
       {ctx && key && (
         <div className="mw-top-r">
@@ -179,7 +178,7 @@ export default function MainnetWallet() {
   // the Reserve screen's first answer (its T1 gate), read once ahead at the poll priority, after the screen's own reads:
   // Home's reserve row and the key menu then open it at once, the switch does not wait for it (data.ts warmScreen).
   // Home reads the same reserve for its own sums: this one waits until that answer is in, so the sums are not held up
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const gate = useResource(pubNow ? R.trackedGate(pubNow) : null, { enabled: false });
   const homeReads = placeIn(pathname) === "/wallet/mainnet" && gate.at === null && gate.problem === null;
   const open = !!ctx && !homeReads;
@@ -196,6 +195,8 @@ export default function MainnetWallet() {
     );
   } else {
     const hasKey = state.status === "locked" || state.status === "unlocked";
+    // without a key every screen is the way to make one; a payment request or a receipt in the link is shown first
+    const linked = hash.length > 1;
     const hide = hiddenWhenLocked(pathname, state.status, state.backedUp);
     body = (
       <MwCtx.Provider value={ctx}>
@@ -206,20 +207,20 @@ export default function MainnetWallet() {
         <DenomGuard>
         <Routes>
           <Route path="mainnet">
-            <Route index element={hasKey ? <HomeScreen /> : <StartScreen />} />
+            <Route index element={!hasKey ? <StartScreen /> : made.now && !state.backedUp ? <Navigate to="/wallet/mainnet/setup" replace /> : <HomeScreen />} />
             <Route path="setup" element={<StartScreen />} />
-            <Route path="fund" element={<FundScreen />} />
-            <Route path="reserve" element={<ReserveScreen />} />
-            <Route path="topup" element={<TopUpScreen />} />
-            <Route path="refund" element={<RefundScreen />} />
-            <Route path="pay" element={<PayScreen />} />
-            <Route path="receive" element={<ReceiveScreen />} />
-            <Route path="redeem" element={<RedeemScreen />} />
-            <Route path="withdraw" element={<WithdrawScreen />} />
+            <Route path="fund" element={hasKey ? <FundScreen /> : <StartScreen />} />
+            <Route path="reserve" element={hasKey ? <ReserveScreen /> : <StartScreen />} />
+            <Route path="topup" element={hasKey ? <TopUpScreen /> : <StartScreen />} />
+            <Route path="refund" element={hasKey ? <RefundScreen /> : <StartScreen />} />
+            <Route path="pay" element={hasKey || linked ? <PayScreen /> : <StartScreen />} />
+            <Route path="receive" element={hasKey || linked ? <ReceiveScreen /> : <StartScreen />} />
+            <Route path="redeem" element={hasKey || linked ? <RedeemScreen /> : <StartScreen />} />
+            <Route path="withdraw" element={hasKey ? <WithdrawScreen /> : <StartScreen />} />
             <Route path="person" element={hasKey ? <PersonScreen /> : <StartScreen />} />
             <Route path="more" element={hasKey ? <MoreScreen /> : <StartScreen />} />
-            <Route path="activity" element={<ActivityScreen />} />
-            <Route path="settings" element={<SettingsScreen />} />
+            <Route path="activity" element={hasKey ? <ActivityScreen /> : <StartScreen />} />
+            <Route path="settings" element={hasKey ? <SettingsScreen /> : <StartScreen />} />
             <Route path="*" element={<Navigate to="/wallet/mainnet" replace />} />
           </Route>
         </Routes>

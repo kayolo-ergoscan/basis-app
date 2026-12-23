@@ -1,22 +1,23 @@
-// /tracker/mainnet: the console for ErgoScan's real tracker on Ergo mainnet, read-only (src/chain/ours).
-//   01  the XL card (last commit, next heartbeat, emergency dial, digests) beside reserves and funds; the MAINNET tape
-//   02  the reserves bound to this tracker (R6 = its NFT), or the honest empty state
-//   03  a key lookup (/key-status/{pk}), one at a time
-// Every figure is the tracker API's answer or the chain's; "—" when it is not known yet. Nothing here signs or sends.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+// /tracker/mainnet: one question for everybody: is ErgoScan's tracker working, and what is behind the promises on it.
+//   the answer (its state, its last write to Ergo) over the town, whose clock tower lights when the real tracker writes;
+//   promised against deposited; what happens to the money if it stops; the rest is folded under «Details»:
+//   #reserves the deposits it serves, #lookup what it knows about a key (/key-status/{pk}), #inside its box and digests.
+// Every figure is the tracker API's answer or the chain's; what is not known is said in words, never as a zero.
+// Nothing here signs or sends; the sandbox's practice tracker has its own page.
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useT } from "@/app/lang";
 import { useTitle } from "@/app";
-import { copy, pick } from "@/content";
+import type { Pulse } from "@/app/pulse";
 import {
-  EMERGENCY_BLOCKS, EMPTY_DIGEST, OUR_TRACKER, OurTestReserveTag, STALE_AFTER_BLOCKS, explorer, isOurTestReserve, p2pkAddress, parseKeyInput, useAgo, useKeyLookup, useNow, useOurTracker,
-  type KeyDenomination, type KeyStatus, type OurEvent, type OurStatus, type OurView, type TrackedReserve,
+  EMPTY_DIGEST, OUR_TRACKER, OurTestReserveTag, explorer, isOurTestReserve, p2pkAddress, parseKeyInput, useAgo, useKeyLookup, useNow, useOurTracker,
+  type KeyDenomination, type KeyStatus, type OurStatus, type OurView, type TrackedReserve,
 } from "@/chain";
 import {
-  blk, blockWord, Card, CopyButton, CoverageTag, Dial, Digest, Empty, Field, Honest, Icon, int, Key, KeySeal, Lamp, PageHead, ratioPct, Section,
-  short, Table, Tape, TextInput, TrackerTile, units, useIsPhone, usePulseClass, type Column, type LampState, type TapeEvent,
+  CopyButton, Empty, Field, Icon, int, Key, KeySeal, Lamp, NightScene, ratioPct, short, Table, TextInput, units, useIsPhone,
+  type Column, type LampState,
 } from "@/ui";
-import { HeadActions, htime, md } from "./parts";
+import { htime } from "./parts";
 
 const DASH = "—";
 const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
@@ -35,12 +36,7 @@ const ergStr = (nano: bigint): string => amountOf(nano, 9);
 /** Debt and collateral cells: no debt reads "0 ERG", not "0.00 ERG". */
 const sumOf = (raw: bigint, decimals: number): string => (raw === 0n ? "0" : amountOf(raw, decimals));
 
-const STATE: Record<OurStatus, { lamp: LampState; cls: string }> = {
-  connecting: { lamp: "signed", cls: "s-off" },
-  live: { lamp: "live", cls: "s-live" },
-  stale: { lamp: "stale", cls: "s-off" },
-  unreachable: { lamp: "off", cls: "s-alarm" },
-};
+const LAMP: Record<OurStatus, LampState> = { connecting: "signed", live: "live", stale: "stale", unreachable: "off" };
 
 function useErr() {
   const t = useT();
@@ -52,245 +48,162 @@ function useErr() {
   };
 }
 
-/** "Answered 12 s ago · asked every 30 s while this tab is open" (or the saved answer's age, the failure, the wait). */
+/** "Answered 12 s ago · asked every 30 s while this tab is open" (or the saved answer's age, the wait). */
 function Answer({ v }: { v: OurView }) {
   const t = useT();
   const ago = useAgo();
   const now = useNow(5_000);
-  const err = useErr();
   const parts: string[] = [];
   parts.push(v.answeredAt === null ? t("chain.ours.never") : t(v.cached ? "chain.ours.saved" : "chain.ours.answered", { ago: ago(v.answeredAt) }));
-  if (v.error && (v.status === "unreachable" || v.limited)) parts.push(err(v.error));
   const wait = v.backoffUntil !== null ? Math.ceil((v.backoffUntil - now) / 1000) : 0;
   parts.push(wait > 0 ? t("chain.ours.retry", { s: wait }) : t("chain.ours.every"));
   return <span className={cx("trk-m-ans", v.status === "unreachable" && "err")}>{parts.join(" · ")}</span>;
 }
 
-export default function MainnetConsole() {
+/** Promised and deposited, ERG only (tokens are counted, not added). Deposits do not stand in for each other: `short`
+ *  counts those with more promised than they hold. Null until the tracker's list is here. */
+export function promises(list: readonly TrackedReserve[] | null) {
+  if (!list) return null;
+  const erg = list.filter((r) => !r.token);
+  return {
+    count: list.length, tokens: list.length - erg.length,
+    held: erg.reduce((n, r) => n + r.collateral, 0n), owed: erg.reduce((n, r) => n + r.debt, 0n),
+    short: list.filter((r) => r.debt > r.collateral).length,
+  };
+}
+
+const ourPulse = (p: Pulse) => p.source === "mainnet" && p.trackerId === OUR_TRACKER.nft;
+
+/** The answer: works, silent, or late; when it last wrote to Ergo; how fresh this answer is. */
+export function TrackerAnswer({ v }: { v: OurView }) {
   const t = useT();
-  const v = useOurTracker({ fees: true });
-  useTitle(`${t("tracker.m.title")} · ${t("tracker.title")}`);
   return (
-    <>
-      <div className="container">
-        <PageHead eyebrow={t("tracker.m.eyebrow")} title={md(t("tracker.m.h1"))} actions={<HeadActions sandbox={false} mainnet mode="main" />} />
-        <TrackerLead v={v} />
-        <div className="trk-m-top">
-          <div className="trk-m-xl"><MainnetXL v={v} /></div>
-          <div className="trk-m-side"><SideCard v={v} /></div>
-        </div>
-        <LiveTape v={v} />
-      </div>
-
-      <Section id="reserves" no={t("tracker.m.res.no")} title={md(t("tracker.m.res.title"))} lede={t("tracker.m.res.lede")}>
-        <Reserves v={v} />
-      </Section>
-
-      <Section id="lookup" no={t("tracker.m.key.no")} title={md(t("tracker.m.key.title"))} lede={t("tracker.m.key.lede")}>
-        {/* a lookup asked by a link waits for the reserves answer, so the page above it no longer grows */}
-        <KeyLookup ready={v.reserves !== null || v.reservesError !== null || v.status === "unreachable"} />
-      </Section>
-    </>
+    <div className="trs-say" data-status={v.status}>
+      <h1><Lamp state={LAMP[v.status]} size={14} /><span>{t(`tracker.s.${v.status}`)}</span></h1>
+      <p className="trs-lead">{t("tracker.s.what")}</p>
+      <p className="trs-last">
+        <span>{t("tracker.s.last")}</span>
+        <b>{v.age !== null ? t("tracker.s.ago", { ago: htime(v.age, t.lang) }) : t(v.status === "connecting" ? "tracker.s.wait" : "tracker.s.unknown")}</b>
+      </p>
+      <p className="trs-fresh"><Answer v={v} /></p>
+    </div>
   );
 }
 
-/* ---------------- the lead: one status line and four figures in plain words ---------------- */
-
-function TrackerLead({ v }: { v: OurView }) {
+/** How much is promised and how much lies under it: one vessel, the promised part marked in it. */
+export function Vessel({ v }: { v: OurView }) {
   const t = useT();
-  const lang = t.lang;
-  const st = STATE[v.status];
-  const em = v.emergency;
+  const ago = useAgo();
+  const p = promises(v.reserves);
+  const part = p && p.held > 0n ? Math.min(100, Number((p.owed * 1000n) / p.held) / 10) : p && p.owed > 0n ? 100 : 0;
+  const none = <span className="trs-none">{t(v.reservesError || v.status === "unreachable" ? "tracker.s.unknown" : "tracker.s.wait")}</span>;
   return (
-    <section className="trk-lead" aria-label={t("tracker.m.lead.aria")}>
-      <p className="trk-lead-status">
-        <Lamp state={st.lamp} size={9} />
-        <b>{t(`chain.ours.st.${v.status}`)}</b>
-      </p>
-      <dl className="trk-lead-g">
-        <div>
-          <dt>{t("tracker.m.lead.last")}</dt>
-          <dd className="v">{v.age !== null ? <>{int(v.age)}<span className="u">{t.p("tracker.agoUnit", v.age)}</span></> : DASH}</dd>
-          <dd className="s">{v.age !== null ? htime(v.age, lang) : v.answeredAt === null ? t("tracker.m.lastNone") : ""}</dd>
-        </div>
-        <div>
-          <dt>{t("tracker.m.lead.reserves")}</dt>
-          <dd className="v">{v.totals ? int(v.totals.count) : DASH}</dd>
-          <dd className="s">{t("tracker.m.lead.reservesSub")}</dd>
-        </div>
-        <div className="metal">
-          <dt>{t("tracker.m.lead.erg")}</dt>
-          <dd className="v">{v.totals ? <>{ergStr(v.totals.ergNano)}<span className="u">ERG</span></> : DASH}</dd>
-          <dd className="s">{t("tracker.m.collateralSub")}</dd>
-        </div>
-        <div>
-          <dt>{t("tracker.m.lead.exit")}</dt>
-          <dd className="v">{em ? (em.open ? t("tracker.m.lead.exitOpen") : <>{int(em.blocksLeft)}<span className="u">{blockWord(em.blocksLeft, lang)}</span></>) : DASH}</dd>
-          <dd className="s">{em?.open ? t("tracker.m.lead.exitOpenSub", { h: int(em.opensAt) }) : t("tracker.m.dialLeft")}</dd>
-        </div>
+    <section className="trs-vessel" aria-label={t("tracker.s.vessel")}>
+      <dl>
+        <div><dt>{t("tracker.s.held")}</dt><dd>{p ? <><b className="num">{ergStr(p.held)}</b> ERG</> : none}</dd></div>
+        <div className="owed"><dt>{t("tracker.s.owed")}</dt><dd>{p ? <><b className="num">{ergStr(p.owed)}</b> ERG</> : none}</dd></div>
       </dl>
-      <p className="t-small trk-lead-note">{t("tracker.m.lede")}</p>
+      <div className={p ? "trs-bar" : "trs-bar off"} aria-hidden="true"><i style={{ width: `${part}%` }} /></div>
+      {p && (
+        <p>
+          {p.count === 0 ? t("tracker.s.noDeposits") : <>{t.p("tracker.s.count", p.count)} {t("tracker.s.each")}</>}
+          {p.tokens > 0 && <> {t.p("tracker.s.tokens", p.tokens)}</>}
+        </p>
+      )}
+      {p && p.short > 0 && <p className="trs-short"><Icon name="warn" size={16} /><span>{t.p("tracker.s.short", p.short)}</span></p>}
+      {v.reservesAt !== null && (v.reservesCached || v.reservesError !== null || v.status === "unreachable") && <p className="trs-old">{t("tracker.s.old", { ago: ago(v.reservesAt) })}</p>}
     </section>
   );
 }
 
-/* ---------------- 01 the XL card ---------------- */
+/** The folded parts; a link to one (#reserves, #lookup, #inside, or ?key=) opens it. */
+const FOLDS = ["reserves", "lookup", "inside"] as const;
 
-function MainnetXL({ v }: { v: OurView }) {
+export default function MainnetPage() {
   const t = useT();
-  const lang = t.lang;
-  const phone = useIsPhone();
-  const tile = useRef<HTMLSpanElement>(null);
-  usePulseClass(tile, (p) => p.source === "mainnet" && p.trackerId === OUR_TRACKER.nft);
-  const st = STATE[v.status];
-  const em = v.emergency;
-  const key = useKeyOfTracker();
-  const nextAt = v.height !== null ? v.height + HEARTBEAT : null;
-  const nextIn = v.age !== null ? HEARTBEAT - v.age : null;
+  const v = useOurTracker({ fees: true });
+  const { hash, key: nav } = useLocation();
+  const [params] = useSearchParams();
+  const asked = params.get("key") ? "lookup" : hash.slice(1);
+  const [open, setOpen] = useState<Record<string, boolean>>(() => ({ [asked]: true }));
+  useEffect(() => { if (asked) setOpen((o) => ({ ...o, [asked]: true })); }, [asked, nav]);
+  useTitle(t("tracker.m.title"));
+  const body = {
+    reserves: <Reserves v={v} />,
+    // a lookup asked by a link waits for the reserves answer, so the page above it no longer grows
+    lookup: <KeyLookup ready={v.reserves !== null || v.reservesError !== null || v.status === "unreachable"} />,
+    inside: <Inside v={v} />,
+  };
   return (
-    <article className="card trk-xl trk-m-card" aria-labelledby="trk-m-title">
-      <header className="trk-xl-h">
-        <div className="trk-xl-id">
-          <TrackerTile id={OUR_TRACKER.nft.slice(0, 4).toUpperCase()} size={phone ? "md" : "lg"} stale={v.status !== "live"} tileRef={tile} />
-          <div className="trk-xl-who">
-            <div className="label">{t("tracker.m.card.eyebrow")}</div>
-            <h2 className="trk-xl-name" id="trk-m-title">{t("tracker.m.card.name")}</h2>
-            <div className="trk-xl-sub">
-              <span>NFT {short(OUR_TRACKER.nft, 4, 4)}</span>
-              {key && <span>{t("tracker.m.card.key")} {short(key, 4, 4)}</span>}
-              <span>{t("tracker.m.card.by")}</span>
-              <span>{t("ui.tracker.anyone")}</span>
-            </div>
-          </div>
-        </div>
-        <div className="trk-xl-tags trk-m-tags">
-          <span className={`trk-state ${st.cls}`} role="status" title={t(`chain.ours.st.${v.status}.help`)}>
-            <Lamp state={st.lamp} size={9} />
-            {t(`chain.ours.st.${v.status}`)}
-          </span>
-          <Answer v={v} />
-        </div>
-      </header>
-
-      <div className="trk-xl-b">
-        <div className="trk-xl-top">
-          <div className="trk-last">
-            <div className="label">{t("tracker.m.last")}</div>
-            {v.age !== null && v.height !== null ? (
-              <>
-                <div className="big-measure">
-                  <span className="v">{int(v.age)}</span>
-                  <span className="u">{t.p("tracker.agoUnit", v.age)}</span>
-                </div>
-                <div className="t-small trk-last-sub">
-                  <span className="trk-seps">
-                    <span>{htime(v.age, lang)}</span>
-                    <span>{t("ui.tracker.block", { n: int(v.height) })}</span>
-                  </span>
-                </div>
-              </>
-            ) : v.height !== null ? (
-              <div className="big-measure"><span className="v">{int(v.height)}</span></div>
-            ) : (
-              <p className="t-small">{v.answeredAt === null ? t("tracker.m.lastNone") : DASH}</p>
-            )}
-          </div>
-
-          <div className="trk-next">
-            <div className="label">{t("tracker.m.next")}</div>
-            <div className="trk-next-v">
-              {nextAt !== null ? t("tracker.m.nextAt", { h: int(nextAt) }) : DASH}
-              {nextIn !== null && (
-                <span className="trk-next-time"> {nextIn >= 0 ? t("tracker.m.nextIn", { blk: blk(nextIn, lang) }) : t("tracker.m.nextOver", { blk: blk(-nextIn, lang) })}</span>
-              )}
-            </div>
-            <p className="t-small trk-next-why">{t("tracker.m.nextWhy")}</p>
-          </div>
-
-          <div className="dial-side trk-dial">
-            <Dial blocks={Math.min(v.age ?? 0, EMERGENCY_BLOCKS + 1)} size={phone ? 118 : 150} quiet={STALE_AFTER_BLOCKS} />
-            <div className="trk-dial-t">
-              <div className="label">{t("tracker.m.dial")}</div>
-              <div className="t-measure trk-spare">{em ? (em.open ? DASH : blk(em.blocksLeft, lang)) : DASH}</div>
-              <div className="t-small">{t("tracker.m.dialLeft")}</div>
-              {em && <div className="t-small dim trk-opens">{t(em.open ? "tracker.m.dialOpen" : "tracker.m.dialAt", { h: int(em.opensAt) })}</div>}
-            </div>
-          </div>
-        </div>
-
-        <div className="trk-digests">
-          {v.digest ? <Digest value={v.digest} label={t("tracker.m.digest")} /> : (
-            <div className="digest"><span className="label" style={{ flex: "none" }}>{t("tracker.m.digest")}</span><b className="hex">{DASH}</b></div>
-          )}
-          <div className={v.inSync === false ? "trk-live-digest" : "trk-live-digest same"}>
-            <span className="label">{t("tracker.m.live")}</span>
-            <span className="t-small">{v.inSync === null ? DASH : v.inSync ? t("tracker.m.liveSame") : t("tracker.m.liveAhead")}</span>
-          </div>
-          {v.digest === EMPTY_DIGEST && <p className="t-small dim trk-m-emptytree">{t("tracker.m.emptyTree")}</p>}
-          {v.pending && (
-            <div className="trk-live-digest">
-              <span className="label">{t("tracker.m.pending")}</span>
-              <a className="textlink t-small" href={explorer.tx(v.pending.tx)} target="_blank" rel="noreferrer">{short(v.pending.tx, 8, 6)} <Icon name="ext" size={12} /></a>
-            </div>
-          )}
-        </div>
-
-        <Honest tracker={t("chain.ours.name")} />
-        <p className="t-small dim">{pick(copy.emergencyIsAvailability, lang)}</p>
+    <>
+      <section className="trs">
+        <div className={v.status === "live" ? "trs-town" : "trs-town dim"} aria-hidden="true"><NightScene towerFilter={ourPulse} /></div>
+        <div className="container trs-in"><TrackerAnswer v={v} /><Vessel v={v} /></div>
+      </section>
+      <div className="container">
+        <section className="trs-stop">
+          <h2>{t("tracker.s.stop")}</h2>
+          <ul>{["a", "b", "c"].map((k) => <li key={k}><h3>{t(`tracker.s.stop.${k}`)}</h3><p>{t(`tracker.s.stop.${k}B`)}</p></li>)}</ul>
+        </section>
+        <section className="trs-more">
+          <h2>{t("tracker.s.more")}</h2>
+          {FOLDS.map((k) => (
+            <details key={k} id={k} open={!!open[k]} onToggle={(e) => { const on = e.currentTarget.open; setOpen((o) => (!!o[k] === on ? o : { ...o, [k]: on })); }}>
+              <summary>{t(`tracker.s.f.${k}`)}</summary>
+              {open[k] && <div className="trs-fold"><p>{t(`tracker.s.f.${k}B`)}</p>{body[k]}</div>}
+            </details>
+          ))}
+          <p className="trs-links">
+            <Link to="/tracker/run">{t("tracker.s.run")}</Link><Link to="/tracker/api">{t("tracker.s.api")}</Link><Link to="/tracker/practice">{t("tracker.s.practice")}</Link>
+          </p>
+        </section>
       </div>
-    </article>
+    </>
   );
 }
 
-/** The tracker's key: R4 of its box, which is also the key of its address (checked on chain, 22 Nov 2026); the API does not send it. */
-function useKeyOfTracker(): string | null {
-  return useMemo(() => {
-    const r = parseKeyInput(OUR_TRACKER.address);
-    return r.ok ? r.key : null;
-  }, []);
-}
+/* ---------------- #inside: the tracker's box, digests and money, line by line ---------------- */
 
-/* ---------------- 01 side: reserves and funds ---------------- */
-
-function SideCard({ v }: { v: OurView }) {
+function Inside({ v }: { v: OurView }) {
   const t = useT();
   const ago = useAgo();
-  const tok = v.totals?.tokens.reduce((n, x) => n + x.count, 0) ?? 0;
-  const resSub = !v.totals ? DASH : v.totals.count === 0 ? t("tracker.m.noneShort") : tok ? t.p("tracker.m.tokens", tok) : "";
+  const lang = t.lang;
+  const em = v.emergency;
+  const err = useErr();
+  // the tracker's key is R4 of its box and the key of its address (checked on chain, 22 Nov 2026); the API does not send it
+  const key = useMemo(() => { const r = parseKeyInput(OUR_TRACKER.address); return r.ok ? r.key : null; }, []);
+  const nextIn = v.age !== null ? HEARTBEAT - v.age : null;
+  const rows: [string, ReactNode, ReactNode?][] = [
+    ["last", v.height !== null ? t("ui.tracker.block", { n: int(v.height) }) : DASH],
+    ["next", v.height !== null ? t("tracker.m.nextAt", { h: int(v.height + HEARTBEAT) }) : DASH,
+      <>{nextIn !== null && <>{nextIn >= 0 ? t("tracker.m.nextIn", { time: htime(nextIn, lang) }) : t("tracker.m.nextOver", { time: htime(-nextIn, lang) })} </>}{t("tracker.m.nextWhy")}</>],
+    ["exit", em ? (em.open ? t("tracker.m.dialOpen", { h: int(em.opensAt) }) : t("tracker.m.dialAt", { h: int(em.opensAt) })) : DASH, <>{em && !em.open && <>{t("tracker.m.dialLeft", { time: htime(em.blocksLeft, lang) })} </>}{t("tracker.m.emergency")}</>],
+    ["digest", v.digest ? <span className="trk-m-id"><code className="trk-code" title={v.digest}>{short(v.digest, 6, 4)}</code><CopyButton value={v.digest} small /></span> : DASH],
+    ["live", v.inSync === null ? DASH : t(v.inSync ? "tracker.m.liveSame" : "tracker.m.liveAhead")],
+    ...(v.pending ? [["pending", <ExtId key="p" kind="tx" id={v.pending.tx} />] as [string, ReactNode]] : []),
+    ["fees", v.fees ? `${v.fees.partial ? "≥ " : ""}${ergStr(v.fees.nano)} ERG` : DASH, <>{t("tracker.m.feesSub")}{v.feesAt !== null ? ` ${t(v.feesCached ? "chain.ours.saved" : "chain.ours.answered", { ago: ago(v.feesAt) })}.` : ""}</>],
+    ["f.nft", <ExtId key="n" kind="token" id={OUR_TRACKER.nft} />],
+    ["f.box", v.box ? <ExtId kind="box" id={v.box} /> : DASH],
+    ["f.address", <ExtId key="a" kind="address" id={OUR_TRACKER.address} />],
+    ["card.key", key ? <span className="trk-m-id"><code className="trk-code" title={key}>{short(key, 6, 4)}</code><CopyButton value={key} small /></span> : DASH],
+    ["f.mint", <a key="m" className="textlink" href={explorer.tx(OUR_TRACKER.mintTx)} target="_blank" rel="noreferrer">{t("ui.tracker.block", { n: int(OUR_TRACKER.mintHeight) })} <Icon name="ext" size={12} /></a>],
+  ];
   return (
-    <Card className="trk-m-sidecard" title={t("tracker.m.side")} aside={<span className="label">{t("tracker.mode.main")}</span>}>
-      <div className="trk-m-figs">
-        <div>
-          <div className="label">{t("tracker.m.reserves")}</div>
-          <div className="trk-m-v num">{v.totals ? int(v.totals.count) : DASH}</div>
-          <div className="t-small">{resSub}</div>
-        </div>
-        <div className="metal">
-          <div className="label">{t("tracker.m.collateral")}</div>
-          <div className="trk-m-v t-money">{v.totals ? ergStr(v.totals.ergNano) : DASH}{v.totals && <span className="u">ERG</span>}</div>
-          <div className="t-small">{t("tracker.m.collateralSub")}</div>
-        </div>
-      </div>
-      <div className="trk-m-fees">
-        <div className="label">{t("tracker.m.fees")}</div>
-        <div className="trk-m-v num">{v.fees ? `${v.fees.partial ? "≥ " : ""}${ergStr(v.fees.nano)}` : DASH}{v.fees && <span className="u">ERG</span>}</div>
-        <p className="t-small">{t("tracker.m.feesSub")}{v.feesAt !== null ? ` ${t(v.feesCached ? "chain.ours.saved" : "chain.ours.answered", { ago: ago(v.feesAt) })}.` : ""}</p>
-      </div>
-      <dl className="trk-kv trk-m-kv">
-        <div><dt>{t("tracker.m.f.nft")}</dt><dd><ExtId kind="token" id={OUR_TRACKER.nft} /></dd></div>
-        <div><dt>{t("tracker.m.f.box")}</dt><dd>{v.box ? <ExtId kind="box" id={v.box} /> : DASH}</dd></div>
-        <div><dt>{t("tracker.m.f.mint")}</dt><dd><a className="textlink" href={explorer.tx(OUR_TRACKER.mintTx)} target="_blank" rel="noreferrer">{t("ui.tracker.block", { n: int(OUR_TRACKER.mintHeight) })} <Icon name="ext" size={12} /></a></dd></div>
-        <div><dt>{t("tracker.m.f.address")}</dt><dd><ExtId kind="address" id={OUR_TRACKER.address} /></dd></div>
+    <>
+      {v.error && <p>{t("tracker.m.error", { why: err(v.error) })}</p>}
+      {v.digest === EMPTY_DIGEST && <p>{t("tracker.m.emptyTree")}</p>}
+      <dl className="trs-lines">
+        {rows.map(([k, value, note]) => <div key={k}><dt>{t(`tracker.m.${k}`)}{note && <small>{note}</small>}</dt><dd>{value}</dd></div>)}
       </dl>
-      <Link className="textlink t-small" to={`/network/tracker/${OUR_TRACKER.nft}`}>{t("tracker.m.network")} →</Link>
-    </Card>
+      <p><Link className="textlink" to={`/network/tracker/${OUR_TRACKER.nft}`}>{t("tracker.m.network")}</Link></p>
+    </>
   );
 }
 
 /** Coverage = collateral / debt as the tracker reports it (2.0 = 200 %); "—" when there is no debt or no ratio. */
 function Cover({ ratio }: { ratio: number | null }) {
   if (ratio === null) return <span className="dim">{DASH}</span>;
-  return <span className="trk-m-cov"><span className="num">{ratioPct(ratio)}</span><CoverageTag pct={ratio * 100} small /></span>;
+  return <span className={ratio < 1 ? "num trs-low" : "num"}>{ratioPct(ratio)}</span>;
 }
 
 /** A reserve owner: its seal and P2PK address (the tracker sends the key; the key is in the tooltip), and the quiet
@@ -317,38 +230,7 @@ function ExtId({ kind, id }: { kind: "token" | "box" | "address" | "tx"; id: str
   );
 }
 
-/* ---------------- the MAINNET tape ---------------- */
-
-function LiveTape({ v }: { v: OurView }) {
-  const t = useT();
-  const ago = useAgo();
-  const events: TapeEvent[] = v.events.length
-    ? v.events.map((e) => tapeEvent(e, t, ago))
-    : [{ type: "", lamp: "signed", parties: <span>{t("tracker.m.tape.none")}{v.height !== null ? ` · ${t("tracker.m.tape.last", { h: int(v.height) })}` : ""}</span> }];
-  return (
-    <section className="trk-m-tape" aria-label={t("tracker.m.tape.aria")}>
-      <Tape source="mainnet" events={events} right={<Answer v={v} />} />
-    </section>
-  );
-}
-
-function tapeEvent(e: OurEvent, t: ReturnType<typeof useT>, ago: (at: number) => string): TapeEvent {
-  if (e.kind === "commit") {
-    return {
-      type: "COMMIT",
-      lamp: "committed",
-      parties: <span>{t(e.heartbeat ? "tracker.m.tape.heartbeat" : "tracker.m.tape.commit", { h: e.height !== null ? int(e.height) : DASH })} · {ago(e.at)}</span>,
-    };
-  }
-  return {
-    type: "RESERVE",
-    lamp: "tracked",
-    parties: <span>{t("tracker.m.tape.reserve", { box: short(e.box, 6, 4) })}{isOurTestReserve(e.owner) ? ` · ${t("chain.ours.testReserve")}` : ""} · {ago(e.at)}</span>,
-    amount: e.token ? `${units(e.collateral, 0, 0)} ${short(e.token, 4, 4)}` : `${ergStr(e.collateral)} ERG`,
-  };
-}
-
-/* ---------------- 02 reserves ---------------- */
+/* ---------------- #reserves ---------------- */
 
 export function Reserves({ v }: { v: OurView }) {
   const t = useT();
@@ -377,7 +259,7 @@ export function Reserves({ v }: { v: OurView }) {
       ) : v.reserves.length === 0 ? (
         <Empty title={t("tracker.m.res.emptyTitle")} text={t("tracker.m.res.emptyText")} ghost={t("tracker.m.res.ghost")} className="trk-m-empty" />
       ) : (
-        <div className="trk-m-table"><Table<TrackedReserve> columns={cols} rows={v.reserves} rowKey={(r) => r.box} stack={phone} caption={t("tracker.m.res.title").replace(/\*/g, "")} /></div>
+        <div className="trk-m-table"><Table<TrackedReserve> columns={cols} rows={v.reserves} rowKey={(r) => r.box} stack={phone} caption={t("tracker.s.f.reserves")} /></div>
       )}
       {when && <p className="t-small dim trk-m-when">{when}{v.reservesError ? ` · ${t("chain.ours.err." + v.reservesError.kind, { status: v.reservesError.status ?? DASH, message: v.reservesError.message })}` : ""}</p>}
       {v.skipped > 0 && <p className="t-small dim">{t.p("tracker.m.res.skipped", v.skipped)}</p>}
@@ -385,7 +267,7 @@ export function Reserves({ v }: { v: OurView }) {
   );
 }
 
-/* ---------------- 03 key lookup ---------------- */
+/* ---------------- #lookup ---------------- */
 
 function KeyLookup({ ready }: { ready: boolean }) {
   const t = useT();

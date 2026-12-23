@@ -7,16 +7,16 @@
 // Token reserves keep their own cards in their own unit; nothing is ever added across denominations.
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useT } from "@/app/lang";
-import { Callout, Card, HouseLights, Icon, Key, Tag, int, short } from "@/ui";
+import { useLang, useT } from "@/app/lang";
+import { Callout, Card, Icon, Key, Tag, int, short } from "@/ui";
 import { balanceOf, blocksToDays, redeemLinkOf, reserveLife, reserveTag, spendable, tokenBalanceOf } from "@/mainnet/flows";
 import { blocksNewT1In, isOpenState, type JournalEntry } from "@/mainnet/vault";
 import { RESERVE_TOKENS, denomOfToken, type ReserveToken } from "@/mainnet/tx";
 import { useMw } from "./ctx";
-import { R, inFlightOf, useResource, useUnspent } from "./data";
-import { Erg, ProblemText, ReserveTag, UnlockCard, ergText } from "./ui";
+import { R, inFlightOf, useResource, useUnspent, useWatchList } from "./data";
+import { Erg, ProblemText, ReserveTag, Track, UnlockCard, ergText, personLabel } from "./ui";
 import { Amt, amtText, denomQuery, entryDenom } from "./denom";
-import { amountOf } from "./Activity";
+import { amountOf, dayTime } from "./Activity";
 import { owedElsewhere } from "./people";
 import { PayeeLine, PayerLine, clockOf, takeFrom, useOwnMoney, usePayees, usePayers, type OwnMoney, type Payers } from "./People";
 
@@ -99,9 +99,13 @@ export function HistRow({ e }: { e: JournalEntry }) {
   const t = useT();
   const kind = e.meta.combine === true ? "combine" : e.kind;
   const to = typeof e.meta.to === "string" ? e.meta.to : "";
-  const title = e.kind === "note" && to ? t("mw.home.noteTo", { who: short(to, 6, 4) }) : t(`mw.kind.${kind}`);
   const state = e.kind === "note" ? t(`mw.note.st.${e.state}`) : t(`mw.state.${e.state}`);
-  const at = new Date(e.createdAt).toISOString().slice(0, 16).replace("T", " ");
+  const { lang } = useLang();
+  const { me } = useMw();
+  const [watch] = useWatchList(me?.pub ?? null);
+  const from = e.kind === "redeem" ? watch.find((w) => w.pk === e.meta.issuer)?.name : undefined;
+  const title = e.kind === "note" && to ? t("mw.home.noteTo", { who: watch.find((w) => w.pk === to)?.name ?? personLabel(to) }) : t(`mw.kind.${kind}`) + (from ? ` · ${from}` : "");
+  const at = dayTime(e.createdAt, lang);
   return (
     <HRow mark={<Dot icon={KIND_ICON[kind] ?? "note"} />} title={title} sub={`${state} · ${at}`}
       value={<Amt raw={amountOf(e)} denom={entryDenom(e)} sign={e.kind === "redeem" ? "favour" : "none"} tone={e.kind === "redeem" ? "up" : undefined} />} />
@@ -144,7 +148,7 @@ export function TakeCard({ p }: { p: Payers }) {
       {first && (
         <Key variant="metal" size="lg" block to={redeemLinkOf(first.r.pk, first.r.denom)}>
           {can.length === 1 ? t("mw.pw.take.go", { amount: amtText(first.amount, first.r.denom) })
-            : t("mw.pw.take.goWho", { who: first.r.name ?? short(first.r.pk, 6, 4), amount: amtText(first.amount, first.r.denom) })}
+            : t("mw.pw.take.goWho", { who: first.r.name ?? personLabel(first.r.pk), amount: amtText(first.amount, first.r.denom) })}
         </Key>
       )}
       {showAll && <Key block onClick={inbox.show} disabled={inbox.loading}>{failed ? t("mw.pw.again") : state.status === "unlocked" || sum.value !== null ? t("mw.pw.take.show") : t("mw.pw.take.pass")}</Key>}
@@ -181,7 +185,7 @@ function PayCard({ own }: { own: OwnMoney }) {
         </>
       );
       break;
-    case "none": big = <Erg nano={0n} />; body = <p>{t("mw.pw.pay.none")} {go(t("mw.pw.pay.noneGo"))}</p>; break;
+    case "none": big = <Erg nano={0n} />; body = <FirstDeposit />; break;
     case "creating": body = <p>{t("mw.pw.pay.creating", { state: t(`mw.state.${pay.state}`).toLowerCase() })} {go(t("mw.pw.open"))}</p>; break;
     case "several": body = <p className="warn">{t("mw.pw.pay.several", { n: pay.n })} {go(t("mw.pw.open"))}</p>; break;
     case "unproven": body = <p className="warn">{t("mw.home.unproven")} {go(t("mw.pw.open"))}</p>; break;
@@ -220,28 +224,19 @@ function FreeRow() {
   );
 }
 
-/** The setup as one thin strip until every window is lit. */
-function SetupStrip({ own }: { own: OwnMoney }) {
+/** No deposit yet: the road to paying, and the one step that is next on it (money at the address first, then the deposit). */
+function FirstDeposit() {
   const t = useT();
-  const { me, state, height, entries } = useMw();
+  const { me, state, height } = useMw();
   const un = useUnspent(me, height);
-  const mine = entries.filter((e) => e.pub === me?.pub);
-  const notes = mine.some((e) => e.kind === "note" && e.state !== "failed" && e.state !== "abandoned" && entryDenom(e) === "erg");
-  const has = own.pay.k === "amount" || own.pay.k === "refund";
-  const t1 = mine.some((e) => blocksNewT1In(e, "erg"));
-  const funded = has || t1 || (un.value !== null && un.value.boxes.some((b) => b.box.value > 0n));
-  const quest = [true, state.backedUp, funded, has, notes];
-  const lit = quest.filter(Boolean).length;
-  const known = un.value !== null && own.pay.k !== "reading";
-  if (!state.backedUp || !known || lit === quest.length) return null;
-  const step = !funded ? "fund" : own.pay.k === "none" ? "reserve" : !notes && own.pay.k === "amount" ? "note" : null;
-  if (!step) return null;
+  const funded = un.value !== null && un.value.boxes.some((b) => b.box.value > 0n);
+  if (!state.backedUp) return <p>{t("mw.pw.pay.none")}</p>;
   return (
-    <div className="mw-strip">
-      <HouseLights steps={quest} now={quest.findIndex((x) => !x)} size={34} />
-      <span>{t("mw.home.strip", { n: lit, total: quest.length })}</span>
-      <Key size="sm" variant="quiet" className="mw-strip-go" to={`/wallet/mainnet/${step === "note" ? "pay" : step}`}>{t(`mw.home.next.${step}`)} →</Key>
-    </div>
+    <>
+      <p>{t("mw.pw.pay.none")}</p>
+      <Track road="pay" at={funded ? 1 : 0} />
+      {un.value !== null && <Key block icon={funded ? "coin" : "in"} to={`/wallet/mainnet/${funded ? "reserve" : "fund"}`}>{t(funded ? "mw.pw.pay.noneGo" : "mw.fund.h")}</Key>}
+    </>
   );
 }
 
@@ -266,6 +261,7 @@ export function HomeScreen() {
         {!state.backedUp ? (
           <Callout tone="metal" icon="warn" className="mw-nudge" title={t("mw.home.nudgeT")}>
             <p>{t("mw.home.nudgeB")}</p>
+            <Track road="get" at={1} />
             <Key variant="primary" to="/wallet/mainnet/setup">{t("mw.gate.backupGo")}</Key>
           </Callout>
         ) : <TakeCard p={payers} />}
@@ -277,7 +273,6 @@ export function HomeScreen() {
         <FreeRow />
       </div>
       <div className="pw-people">
-        <SetupStrip own={own} />
         {nobody && <section className="pw-none"><h2>{t("mw.pw.people.none.t")}</h2><p>{t("mw.pw.people.none.b")}</p></section>}
         {payers.rows.length > 0 && (
           <section>

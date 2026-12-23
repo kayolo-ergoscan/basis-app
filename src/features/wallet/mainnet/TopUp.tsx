@@ -10,7 +10,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useT } from "@/app/lang";
-import { AmountInput, Callout, Card, Field, Key, KeySeal, Switch, Tag, TextInput, int, short } from "@/ui";
+import { AmountInput, Callout, Field, Key, KeySeal, Switch, Tag, TextInput, int, short } from "@/ui";
 import { ContractXray } from "@/viz";
 import {
   MINER_FEE_NANOERG, MIN_BOX_NANOERG, RESERVE_DEFAULT_CAP_NANOERG, RESERVE_HARD_CAP_NANOERG, TOKEN_RESERVE_TREE_HEX, TOP_UP_MIN_NANOERG, checkReserveAction, checkReserveActionContract, computeTxId,
@@ -26,9 +26,10 @@ import type { Problem } from "@/mainnet/net";
 import { useMw } from "./ctx";
 import { R, inFlightOf, net, ownReserveNow, t1NftOf, trackedOf, useResource, useUnspent } from "./data";
 import { EntryProgress, send, signReserve } from "./send";
-import { BackLink, ChainLink, Erg, FlowSteps, OtherBoxesNote, OwnReserveRefusal, ProblemText, TxReview, ergText, trustText, useVaultError } from "./ui";
+import { BackLink, ChainLink, Erg, Flow, FlowSteps, OtherBoxesNote, OwnReserveRefusal, ProblemText, TxReview, ergText, trustText, useVaultError } from "./ui";
 import { Gate } from "./gate";
 import { Amt, DenomSwitch, NotServed, TokensAfter, amtText, backToKey, denomQuery, entryAmtText, entryDenom, tokenOf, useDenom, useDenomPhase, useServed } from "./denom";
+import { Before } from "./Reserve";
 import { RentNote } from "./rent";
 
 type Phase =
@@ -67,21 +68,21 @@ function TopUpForm() {
   const [ownDenom, setDenom] = useDenom();
   // a ?nft= link names its reserve's denomination by its box: this key's own reserve is looked for in that one (a link
   // to the key's own SigUSD reserve, opened without ?d=, is still its own); the same resource as `target` below
-  const linked = useResource(asked && !badParam ? R.reserveByNft(asked) : null, { height, enabled: state.backedUp });
+  const linked = useResource(asked && !badParam ? R.reserveByNft(asked) : null, { height, enabled: state.backedUp, first: "user" });
   const mineDenom: Denomination = (linked.value?.box ? reserveDenomOfBox(linked.value.box) : null) ?? ownDenom;
   // the key's own reserve: by the NFT this wallet trusts (its T1, a tracked reserve this key minted), found by an exact
   // lookup by token, never in the chain's listing (review 2, re-review P1-1/2); the listing only feeds the warning
   const mineOnChain = useResource(me ? R.reservesOnChain(me.pub, mineDenom) : null, { height, enabled: state.backedUp });
-  const trackedMine = useResource(me ? R.trackedOf(me.pub) : null, { height, enabled: state.backedUp });
+  const trackedMine = useResource(me ? R.trackedOf(me.pub) : null, { height, enabled: state.backedUp, first: "user" });
   const t1Nft = useMemo(() => (me ? t1NftOf(entries, me.pub, mineDenom) : null), [entries, me, mineDenom]);
   const trackerRead = trackedMine.value !== null || !!trackedMine.problem;
   const trust = me && trackerRead ? trustedNft({ owner: me.pub, t1Nft, tracked: trackedMine.value ?? null, token: tokenIdOf(mineDenom) }) : null;
-  const held = useResource(trust?.ok ? R.reserveByNft(trust.nft) : null, { height, enabled: state.backedUp });
+  const held = useResource(trust?.ok ? R.reserveByNft(trust.nft) : null, { height, enabled: state.backedUp, first: "user" });
   const own: OwnReserve | null = !me || !trust ? null : !trust.ok ? trust
     : held.value !== null || held.at ? ownReserve({ owner: me.pub, trusted: trust, held: held.value, listing: mineOnChain.value, token: tokenIdOf(mineDenom) }) : null;
   const ownProblem = trust?.ok && held.problem && !held.value ? held.problem : null;
   const nft = asked && !badParam ? asked : own?.ok ? own.nft : null;
-  const target = useResource(nft ? R.reserveByNft(nft) : null, { height, enabled: state.backedUp });
+  const target = useResource(nft ? R.reserveByNft(nft) : null, { height, enabled: state.backedUp, first: "user" });
   const un = useUnspent(me, height, state.backedUp);
   const box = target.value?.box ?? null;
   // the denomination of the reserve this screen tops up: a link's box says it; else the switch
@@ -100,7 +101,7 @@ function TopUpForm() {
   const shapeRefusal = read && box ? refusalKey(read, box) : null;
   const info = read && read.ok ? read.info : null;
   const theirs = !!(asked && info && me && info.owner !== me.pub);
-  const trackedTheirs = useResource(theirs ? R.trackedOf(info!.owner) : null, { height, enabled: state.backedUp });
+  const trackedTheirs = useResource(theirs ? R.trackedOf(info!.owner) : null, { height, enabled: state.backedUp, first: "user" });
   // a ?nft= link: this key's own only when trusted; another key's only when our tracker tracks it as that owner's
   const link = !asked || !info || !me ? null
     : !theirs ? (own ? linkTarget({ me: me.pub, nft: asked, owner: info.owner, own, trackedOfOwner: null }) : "loading")
@@ -246,17 +247,31 @@ function TopUpForm() {
 
   return (
     <Gate vault={vault} state={state}>
-      <div className="mw-grid">
-        <div className="mw-main">
-          <header className="mw-screen-h">
-            <BackLink to={`/wallet/mainnet/reserve${denomQuery(denom)}`}>{t("mw.nav.reserve")}</BackLink>
-            <h1 className="t-h2">{t("mw.top.h")}</h1>
-            <p className="t-lede">{token ? t("mw.dn.topLede", { sym: token.symbol }) : t("mw.top.lede")}</p>
-            {!asked && <DenomSwitch value={ownDenom} onChange={setDenom} disabled={busy || phase.k === "review"} />}
-            <FlowSteps at={phase.k === "done" ? 2 : phase.k === "review" ? 1 : 0} notSent={phase.k === "done" && !!phase.problem} />
-          </header>
-
-          <Card title={t("mw.top.targetT")} aside={info ? <Tag tone={isOwn ? "ok" : "metal"}>{isOwn ? t("mw.top.yours") : t("mw.top.theirs")}</Tag> : undefined}>
+      <Flow
+        back={<BackLink to={`/wallet/mainnet/reserve${denomQuery(denom)}`}>{t("mw.nav.reserve")}</BackLink>}
+        title={phase.k === "review" ? t("mw.p3.top.check") : t("mw.top.h")}
+        lede={phase.k === "review" ? undefined : asked ? t("mw.p3.top.other") : t("mw.p3.top.why")}
+        top={phase.k === "review" ? null : (
+          <>
+            {!asked && <DenomSwitch value={ownDenom} onChange={setDenom} disabled={busy} />}
+            {phase.k === "done" && phase.problem && <FlowSteps at={2} notSent={!!phase.problem} />}
+          </>
+        )}
+        side={(
+          <details className="pw-small">
+            <summary>{t("mw.res.howT")}</summary>
+            <p>{token ? t("mw.dn.topLede", { sym: token.symbol }) : t("mw.top.lede")}</p>
+            <ul className="mw-facts">
+              <li>{token ? t("mw.dn.topHow1", { min: amtText(minAdd, denom), sym: token.symbol }) : t("mw.top.how1")}</li>
+              <li>{t("mw.top.how2")}</li>
+              <li>{t("mw.top.how3")}</li>
+              <li>{t("mw.top.how4")}</li>
+              <li>{t("mw.top.prepareHint")}</li>
+            </ul>
+          </details>
+        )}
+      >
+          {phase.k !== "review" && <section className="pw-sum">
             {badParam ? (
               <Callout tone="alarm">{t("mw.top.badLink")}</Callout>
             ) : !nft ? (
@@ -274,24 +289,21 @@ function TopUpForm() {
               <Callout tone="alarm" title={t("mw.top.noT")}>{t("mw.top.no.gone")}</Callout>
             ) : (
               <div className="mw-form">
-                {info && (
-                  <div className="mw-filecard">
+                <h2>{isOwn ? t("mw.p3.res.inside") : t("mw.top.now")}</h2>
+                <div className="pw-big">{token && info ? <Amt raw={info.collateral} denom={denom} /> : <Erg nano={box.value} />}</div>
+                {token && info && <p>{t("mw.dn.boxHolds", { erg: ergText(box.value) })}</p>}
+                {/* another key's deposit is named by its owner, in sight; the key's own needs no name */}
+                {info && !isOwn && (
+                  <div className="pw-chosen">
                     <KeySeal pk={info.owner} size="sm" />
-                    <div>
-                      <div className="label">{isOwn ? t("mw.top.ownerYou") : t("mw.top.ownerOther")}</div>
-                      <div className="mono t-small mw-break">{p2pkAddress(info.owner)}</div>
-                    </div>
+                    <div><b>{t("mw.top.ownerOther")}</b><span className="mono mw-break">{p2pkAddress(info.owner)}</span></div>
                   </div>
                 )}
-                <div className="mw-figs">
-                  {token && info ? (
-                    <div className="mw-figure"><span className="label">{t("mw.top.now")}</span><b><Amt raw={info.collateral} denom={denom} /></b><span className="t-small mw-dim">{t("mw.dn.boxHolds", { erg: ergText(box.value) })}</span></div>
-                  ) : (
-                    <div className="mw-figure"><span className="label">{t("mw.top.now")}</span><b><Erg nano={box.value} /></b></div>
-                  )}
-                  <div className="mw-figure"><span className="label">{t("mw.top.nft")}</span><span className="mono t-small">{short(box.tokens[0]?.tokenId ?? "", 8, 6)}</span></div>
-                </div>
-                <p className="t-small">{t("mw.res.box")} <ChainLink kind="box" id={box.boxId} />{target.value?.height ? <> · {t("mw.res.updated", { h: int(target.value.height) })}</> : null}</p>
+                <details className="pw-small">
+                  <summary>{t("mw.p3.details")}</summary>
+                  <p>{t("mw.res.box")} <ChainLink kind="box" id={box.boxId} />{target.value?.height ? <> · {t("mw.res.updated", { h: int(target.value.height) })}</> : null}</p>
+                  <p>{t("mw.top.nft")} <span className="mono">{short(box.tokens[0]?.tokenId ?? "", 8, 6)}</span></p>
+                </details>
                 {token && served.k !== "yes" && <NotServed served={served} denom={denom} />}
                 {refusal && <Callout tone={link === "unchecked" && !shapeRefusal ? "calm" : "alarm"} title={t("mw.top.noT")}>{t(refusal, { sym: token?.symbol ?? "" })}{read && !read.ok && <span className="mw-reason">{t("mw.rule")} <code>{read.rule}: {read.message}</code></span>}</Callout>}
                 {!refusal && link === "loading" && <p className="t-small mw-dim">{t("mw.top.loading")}</p>}
@@ -299,13 +311,12 @@ function TopUpForm() {
                 {ready && !isOwn && <Callout tone="alarm" title={t("mw.top.otherT")}>{t("mw.top.otherB")}</Callout>}
               </div>
             )}
-          </Card>
+          </section>}
 
           {ready && (
             <Gate vault={vault} state={state} unlocked why={t("mw.top.unlockWhy")}>
-              <Card title={t("mw.top.formT")}>
                 {phase.k === "done" && current ? (
-                  <div className="mw-form">
+                  <section className="pw-sum" data-shown="">
                     {phase.problem && (
                       <Callout tone="alarm" title={t("mw.sent.problemT")}>
                         <ProblemText p={phase.problem} what="broadcast" />
@@ -315,17 +326,17 @@ function TopUpForm() {
                     <EntryProgress vault={vault} entry={current} tip={height} />
                     <p className="t-small mw-dim">{t("mw.top.after")}</p>
                     <Key onClick={() => setPhase({ k: "edit" })}>{t("mw.top.another")}</Key>
-                  </div>
+                  </section>
                 ) : phase.k === "review" ? (
-                  <div className="mw-form">
+                  <section className="pw-sum pw-check" data-shown="">
+                    <h2>{t(isOwn ? "mw.top.rowAdd" : "mw.p3.top.intoOther")}</h2>
+                    <div className="pw-big"><Amt raw={phase.amount} denom={denom} /></div>
                     {!isOwn && <Callout tone="alarm" title={t("mw.top.otherT")}>{t("mw.top.otherReview")}</Callout>}
                     <TxReview tx={phase.tx} inputs={[phase.reserve, ...phase.inputs]} signers={[me!.pub]} height={phase.tip + 1} txId={phase.txId}
                       rows={[
                         { label: t("mw.top.rowAdd"), sub: isOwn ? t("mw.top.rowYours") : short(p2pkAddress(phase.info.owner), 6, 6), value: <Amt raw={phase.amount} denom={denom} /> },
                         { label: t("mw.top.rowAfter"), value: <Amt raw={(token ? phase.info.collateral : phase.reserve.value) + phase.amount} denom={denom} /> },
                         ...(token && phase.add > 0n ? [{ label: t("mw.dn.rowDust"), value: <Erg nano={phase.add} /> }] : []),
-                        { label: t("mw.top.nft"), value: <span className="mono t-small mw-break">{phase.info.nft}</span> },
-                        { label: t("mw.top.rowBox"), value: <ChainLink kind="box" id={phase.reserve.boxId} /> },
                         ...(token ? (back.erg > 0n || back.tokens.length > 0 ? [{ label: t("mw.res.rowChange"), value: <span><Erg nano={back.erg} /><TokensAfter tokens={back.tokens} /></span> }] : [])
                           : phase.change > 0n ? [{ label: t("mw.res.rowChange"), value: <Erg nano={phase.change} /> }] : []),
                         { label: t("mw.res.rowFee"), value: <Erg nano={MINER_FEE_NANOERG} /> },
@@ -333,6 +344,10 @@ function TopUpForm() {
                       sum={{ label: t("mw.res.rowSpent", { n: phase.inputs.length }), value: token
                         ? <span><Erg nano={phase.inputs.reduce((s, b) => s + b.value, 0n)} /><TokensAfter tokens={mergedTokens(phase.inputs)} /></span>
                         : <Erg nano={phase.inputs.reduce((s, b) => s + b.value, 0n)} /> }}
+                      more={[
+                        { label: t("mw.top.nft"), value: <span className="mono t-small mw-break">{phase.info.nft}</span> },
+                        { label: t("mw.top.rowBox"), value: <ChainLink kind="box" id={phase.reserve.boxId} /> },
+                      ]}
                       extra={<>
                         <p className="t-small"><Tag tone="ok" glyph="✓">L1</Tag> <Tag tone="ok" glyph="✓">L2</Tag> {t("mw.top.checked", { n: phase.l2.eval?.checks.length ?? 0 })}</p>
                         <p className="t-small mw-dim">{t("mw.top.noSig")}</p>
@@ -346,16 +361,19 @@ function TopUpForm() {
                       <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />
                     </Field>
                     {token && <Callout tone="info">{t("mw.dn.topLeaves", { tokens: amtText(phase.amount, denom), erg: ergText(MINER_FEE_NANOERG + phase.add) })}</Callout>}
-                    <Key variant="primary" hold block disabled={!pass} onAct={() => void sign()}>{t(isOwn ? "mw.top.hold" : "mw.top.holdOther", { amount: amtText(phase.amount, denom) })}</Key>
+                    <Key variant="primary" size="lg" hold block disabled={!pass} onAct={() => void sign()}>{t(isOwn ? "mw.top.hold" : "mw.top.holdOther", { amount: amtText(phase.amount, denom) })}</Key>
                     <Key variant="quiet" onClick={() => setPhase({ k: "edit" })}>{t("mw.cancel")}</Key>
-                  </div>
+                  </section>
                 ) : (
-                  <div className="mw-form">
+                  <div className="pw-steps"><section>
+                    <h2>{t("mw.p3.top.much")}</h2>
                     <Field label={token ? t("mw.dn.amount", { sym: token.symbol }) : t("mw.top.amount")} help={max >= minAdd ? t("mw.top.amountHelp", { min: amtText(minAdd, denom), max: amtText(max, denom) }) : t("mw.top.atCap", { max: amtText(cap, denom) })}
                       error={text && (amount === null ? (token ? t("mw.dn.amountBad", { sym: token.symbol }) : t("mw.amount.bad")) : amountBad ? (max >= minAdd ? t("mw.top.range", { min: amtText(minAdd, denom), max: amtText(max, denom) }) : t("mw.top.atCap", { max: amtText(cap, denom) })) : undefined)}>
                       <AmountInput value={text} onChange={setAmountText} disabled={busy} unit={denomSymbol(denom)} />
                     </Field>
-                    <Switch checked={big} onChange={setBig} label={token ? t("mw.dn.bigT", { max: amtText(token.hardCap, denom) }) : t("mw.res.bigT")} help={isOwn ? (token ? t("mw.dn.bigB") : t("mw.res.bigB")) : t("mw.top.bigOther")} />
+                    {(big || max < minAdd || (amount !== null && amount > max)) && (
+                      <Switch checked={big} onChange={setBig} label={token ? t("mw.dn.bigT", { max: amtText(token.hardCap, denom) }) : t("mw.res.bigT")} help={isOwn ? (token ? t("mw.dn.bigB") : t("mw.res.bigB")) : t("mw.top.bigOther")} />
+                    )}
                     {token ? (
                       <>
                         <Callout tone="info" title={t("mw.dn.needT")}>{t("mw.dn.needTop", { tokens: amtText(amount !== null && !amountBad ? amount : minAdd, denom), erg: ergText(MINER_FEE_NANOERG), more: ergText(MIN_BOX_NANOERG) })}</Callout>
@@ -364,6 +382,8 @@ function TopUpForm() {
                     ) : (
                       <p className="t-small">{t("mw.res.have")} <b>{have !== null ? <Erg nano={have} /> : "—"}</b> · <Link className="textlink" to="/wallet/mainnet/fund">{t("mw.res.fund")}</Link></p>
                     )}
+                    </section>
+                    <Before own={isOwn} />
                     {phase.k === "edit" && phase.notice && <Callout tone="policy">{phase.notice}</Callout>}
                     {phase.k === "error" && (
                       <Callout tone="alarm" title={t("mw.res.stopT")}>
@@ -374,34 +394,21 @@ function TopUpForm() {
                         {phase.l2?.eval && <ContractXray evaluation={phase.l2.eval} focus={phase.l2.rule ? [phase.l2.rule] : undefined} mode="compact" title={t("mw.top.xrayT")} />}
                       </Callout>
                     )}
-                    <Key variant="primary" block disabled={busy || amount === null || amountBad} onClick={() => void guard(prepare)}>
+                    <div className="mw-form">
+                    <Key variant="primary" size="lg" block disabled={busy || amount === null || amountBad} onClick={() => void guard(prepare)}>
                       {busy ? t(`mw.top.working.${(phase as { step: string }).step}`) : t("mw.top.prepare")}
                     </Key>
-                    <p className="t-small mw-dim">{t("mw.top.prepareHint")}</p>
+                    <p className="pw-help">{t("mw.p2.red.still")}</p>
+                    </div>
                   </div>
                 )}
-              </Card>
             </Gate>
           )}
 
           {recent.filter((e) => e.id !== (phase.k === "done" ? phase.id : "")).map((e) => (
-            <Card key={e.id} title={t("mw.top.progressT", { amount: entryAmtText(t, BigInt(String(e.meta.amount ?? "0")), entryDenom(e)) })}>
-              <EntryProgress vault={vault} entry={e} tip={height} />
-            </Card>
+            <section key={e.id} className="pw-sum"><h2>{t("mw.top.progressT", { amount: entryAmtText(t, BigInt(String(e.meta.amount ?? "0")), entryDenom(e)) })}</h2><EntryProgress vault={vault} entry={e} tip={height} /></section>
           ))}
-        </div>
-        <aside className="mw-side">
-          <Card title={t("mw.res.howT")}>
-            <ul className="mw-facts">
-              <li>{token ? t("mw.dn.topHow1", { min: amtText(minAdd, denom), sym: token.symbol }) : t("mw.top.how1")}</li>
-              <li>{t("mw.top.how2")}</li>
-              <li>{t("mw.top.how3")}</li>
-              <li>{t("mw.top.how4")}</li>
-            </ul>
-          </Card>
-          <Callout tone="calm" title={t("mw.honest.t")}>{t("mw.honest.b")}</Callout>
-        </aside>
-      </div>
+      </Flow>
     </Gate>
   );
 }

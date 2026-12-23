@@ -8,7 +8,7 @@ import { explorerLink, useObservatory } from "@/chain";
 import { CLIENTS_HREF, GIT_REF_SHORT, pick, sources, trust, type OpenIssue } from "@/content";
 import { AmountInput, Card, Col, CopyButton, Grid, Icon, int, Key, money, PageHead, parseMoney, Section, Seg, short, Tag } from "@/ui";
 import { commitsPerDay, runwayDays } from "./runway";
-import { HeadActions, md, TRACKER_PRACTICE, useText } from "./parts";
+import { md, TRACKER_PRACTICE, useText } from "./parts";
 
 const STEPS = ["node", "nft", "fee", "contracts", "config", "alive"] as const;
 type StepId = (typeof STEPS)[number];
@@ -47,7 +47,7 @@ export default function RunOwn() {
   return (
     <>
       <div className="container">
-        <PageHead eyebrow={t("tracker.run.eyebrow")} title={md(t("tracker.run.h1"))} lede={t("tracker.run.lede")} actions={<HeadActions sandbox={false} />} />
+        <PageHead eyebrow={t("tracker.run.eyebrow")} title={md(t("tracker.run.h1"))} lede={t("tracker.run.lede")} />
       </div>
       <Section id="checklist" no={t("tracker.run.no")} title={md(t("tracker.run.list.title"))} lede={t("tracker.run.list.lede")}>
         <Grid className="trk-run">

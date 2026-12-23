@@ -30,7 +30,7 @@ table { border-collapse: collapse; }
 .container { width: 100%; max-width: calc(var(--container) + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter); }
 .num { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
 .mono { font-family: var(--f-mono); }
-.label { font: 600 11.5px/1.25 var(--f-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
+.label { font: 600 12px/1.25 var(--f-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
 .label b { color: var(--ink); font-weight: 500; }
 .dim { color: var(--ink-3); }
 .ink { color: var(--ink); }

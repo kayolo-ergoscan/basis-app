@@ -1,25 +1,25 @@
 // /tracker: ErgoScan's real tracker on mainnet, and the sandbox town tracker T-01. Three pages share one frame:
-//   /tracker/mainnet   the console for ErgoScan's tracker on Ergo mainnet, read-only (src/chain/ours); the menu's
-//                      «Трекер», /tracker itself and any unknown /tracker address lead here (query and hash kept)
-//   /tracker/practice  the same console for the town tracker T-01 (XL card, controls, ladder, digest timeline,
-//                      proofs, events): the switch's second tab, «Учебный», play money
+//   /tracker/mainnet   is ErgoScan's tracker on Ergo mainnet working, read-only (src/chain/ours); /tracker itself and any
+//                      unknown /tracker address lead here (query and hash kept)
+//   /tracker/practice  the console of the sandbox town's tracker T-01 (XL card, controls, ladder, digest timeline,
+//                      proofs, events), play money; a page of its own, never beside the real figures
 //   /tracker/run       running your own tracker (checklist, contracts, caveats)
 //   /tracker/api       the API mirror (what the reference server would answer for the town)
 // The console and the mirror need the sandbox engine, so they are their own lazy chunks; /run stays light.
 import { Suspense } from "react";
 import { lazyChunk, loadParts } from "@/app/chunk";
 import { sandboxTown } from "@/app/warm";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { addI18n, useT } from "@/app/lang";
 import { typo } from "@/content";
-import { Loading, Page } from "@/ui";
-import { NetPlaceBar } from "@/app/netbar";
-import { useSnapshotCounts } from "@/features/network/counts";
-import { trackerHomeOf } from "./parts";
+import { Icon, Loading, Page } from "@/ui";
+import { TRACKER_HOME, trackerHomeOf } from "./parts";
 import * as C from "./chunks";
 import RunOwn from "./RunOwn";
 import strings from "./strings";
+import "@/ui/night-scene.css";
 import "./tracker.css";
+import "./simple.css";
 
 // house typography (thin groups, no-break spaces before units, Russian short words); our strings write their
 // own quotes and keep code in backticks, so quote conversion stays off
@@ -52,18 +52,18 @@ function ToTrackerHome() {
   return <Navigate to={trackerHomeOf(search, hash)} replace />;
 }
 
-/** The Network place's bar: the practice tracker and the API mirror are the sandbox's (play money), the rest mainnet. */
-function TrackerPlaceBar() {
-  const { pathname } = useLocation();
-  const counts = useSnapshotCounts();
-  return <NetPlaceBar counts={counts} sandbox={C.usesTown(pathname)} />;
+/** Where this page came from: the tracker's own pages lead back to it, the practice one to the sandbox. */
+function Back() {
+  const t = useT();
+  const p = useLocation().pathname;
+  const [to, k] = /\/practice/.test(p) ? ["/play", "nav.play"] : /\/(run|api)/.test(p) ? [TRACKER_HOME, "chain.ours.name"] : ["/about", "nav.about"];
+  return <Link className="trk-back" to={to}><Icon name="left" size={16} />{t(k)}</Link>;
 }
 
 export default function TrackerPage() {
   return (
     <Page wide className="trk">
-      {/* the tracker console is part of the Network place: the place's own bar, the same as on /network, this page lit */}
-      <div className="container"><TrackerPlaceBar /></div>
+      <div className="container"><Back /></div>
       <Suspense fallback={<Wait />}>
         <Routes>
           <Route index element={<ToTrackerHome />} />

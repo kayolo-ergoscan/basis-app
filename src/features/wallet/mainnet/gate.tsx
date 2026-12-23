@@ -6,13 +6,26 @@
 // where they were going. Signing is refused by the vault until then anyway (vault.ts, "not-backed-up").
 import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { useT } from "@/app/lang";
-import { Callout, Card, Field, Key, KeySeal, TextInput, short } from "@/ui";
+import { Callout, Field, Icon, Key, TextInput, short } from "@/ui";
 import type { MainnetVault, VaultState } from "@/mainnet/vault";
 import { watchExtras } from "@/mainnet/flows";
 import { saveText } from "../lib/download";
 import { useMw } from "./ctx";
 import { useWatchList } from "./data";
-import { Steps, UnlockCard, cx, useVaultError } from "./ui";
+import { Flow, Track, UnlockCard, cx, useVaultError } from "./ui";
+
+/** The four warnings of a mainnet key: small amounts, the key only here, browsers that forget, an experiment. */
+export function WarnList() {
+  const t = useT();
+  return (
+    <ul className="mw-warn-list">
+      <li><Icon name="warn" size={16} />{t("mw.warn.small")}</li>
+      <li><Icon name="lock" size={16} />{t("mw.warn.key")}</li>
+      <li><Icon name="info" size={16} />{t("mw.warn.storage")}</li>
+      <li><Icon name="info" size={16} />{t("mw.warn.experimental")}</li>
+    </ul>
+  );
+}
 
 const MAX_FILE = 256 * 1024;
 
@@ -52,42 +65,39 @@ export function BackupSteps() {
     try { await vault.verifyBackup(text, pass); setPass(""); } catch (x) { setErr(verr(x)); } finally { setBusy(false); }
   };
   const key = state.key!;
+  const locked = state.status !== "unlocked" && !downloaded;
+  // one thing to do at a time: the file, then the proof that it opens
   return (
-    <div className="mw-form">
-      <div className="mw-filecard">
-        <KeySeal pk={key.pub} size="sm" />
-        <div>
-          <div className="label">{t("mw.start.yourKey")}</div>
-          <div className="mono t-small">{short(key.address, 6, 4)}</div>
-        </div>
-      </div>
-      <Steps house label={t("mw.start.stepsAria")} items={[
-        { id: "key", label: t("mw.start.s1"), state: "done" },
-        { id: "dl", label: t("mw.start.s2"), sub: t("mw.start.s2b"), state: downloaded ? "done" : "now" },
-        { id: "verify", label: t("mw.start.s3"), sub: t("mw.start.s3b"), state: downloaded ? "now" : "todo" },
-      ]} />
-      {state.status !== "unlocked" && !downloaded ? (
-        <UnlockCard vault={vault} state={state} why={t("mw.start.unlockForBackup")} />
-      ) : (
-        <Key variant={downloaded ? "default" : "primary"} icon="down" block onClick={() => void download()}>{downloaded ? t("mw.start.downloadAgain") : t("mw.start.download")}</Key>
-      )}
+    <div className="pw-steps">
+      <section>
+        <h2>{downloaded ? t("mw.p3.backup.saved") : t("mw.start.s2")}</h2>
+        {!downloaded && <p className="pw-help">{t("mw.start.s2b")}</p>}
+        {locked ? (
+          <UnlockCard vault={vault} state={state} why={t("mw.start.unlockForBackup")} />
+        ) : (
+          <Key variant={downloaded ? "quiet" : "primary"} size={downloaded ? undefined : "lg"} icon="down" block={!downloaded} onClick={() => void download()}>{downloaded ? t("mw.start.downloadAgain") : t("mw.start.download")}</Key>
+        )}
+      </section>
       {downloaded && (
-        <form className="mw-form" onSubmit={verify}>
-          <p className="t-small">{t("mw.start.verifyB")}</p>
-          <input ref={input} type="file" accept="application/json,.json" className="sr-only" onChange={async (e) => { setErr(null); setText(await readFile(e)); }} />
-          <Key icon="down" onClick={() => input.current?.click()}>{text ? t("mw.start.fileLoaded") : t("mw.start.fileLoad")}</Key>
-          {text && (
-            <>
-              <Field label={t("mw.pass.label")}>
-                <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
-              </Field>
-              <Key variant="primary" type="submit" block disabled={!pass || busy}>{busy ? t("mw.start.deriving") : t("mw.start.verify")}</Key>
-            </>
-          )}
-        </form>
+        <section data-shown="">
+          <h2>{t("mw.start.s3")}</h2>
+          <p className="pw-help">{t("mw.start.s3b")}</p>
+          <form className="mw-form" onSubmit={verify}>
+            <input ref={input} type="file" accept="application/json,.json" className="sr-only" tabIndex={-1} onChange={async (e) => { setErr(null); setText(await readFile(e)); }} />
+            <Key variant={text ? "default" : "primary"} size="lg" block icon={text ? "check" : "in"} onClick={() => input.current?.click()}>{text ? t("mw.start.fileLoaded") : t("mw.start.fileLoad")}</Key>
+            {text && (
+              <>
+                <Field label={t("mw.pass.label")}>
+                  <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
+                </Field>
+                <Key variant="primary" size="lg" type="submit" block disabled={!pass || busy}>{busy ? t("mw.start.deriving") : t("mw.start.verify")}</Key>
+              </>
+            )}
+          </form>
+        </section>
       )}
       {err && <Callout tone="alarm">{err}</Callout>}
-      <Persistence />
+      <p className="pw-help">{t("mw.start.yourKey")}: <span className="mono">{short(key.address, 6, 4)}</span></p>
     </div>
   );
 }
@@ -105,17 +115,15 @@ export function Persistence() {
   );
 }
 
-/** The backup step in place of a screen that would bring value to the key: why first, then the step itself. Once the
- *  file is checked, the screen behind it opens by itself. */
-export function BackupFirst() {
+/** The backup step in place of a screen that would bring value to the key; once the file is checked, the screen behind it
+ *  opens by itself. The four warnings of a key stand beside it: this is where they matter. */
+export function BackupFirst({ later }: { later?: ReactNode }) {
   const t = useT();
   return (
-    <Card className="mw-backup-first" title={<h1 className="t-h3">{t("mw.gate.backupT")}</h1>}>
-      <div className="mw-form">
-        <p className="t-small">{t("mw.gate.backupB")}</p>
-        <BackupSteps />
-      </div>
-    </Card>
+    <Flow title={t("mw.gate.backupT")} lede={t("mw.gate.backupB")} top={<Track road="get" at={1} />}
+      side={<><section><h2>{t("mw.p3.warn.t")}</h2><WarnList /></section><Persistence />{later}</>}>
+      <BackupSteps />
+    </Flow>
   );
 }
 

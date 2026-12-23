@@ -9,6 +9,7 @@ import type { Denomination } from "@/mainnet/tx";
 import { blocksNewT1In, type JournalEntry } from "@/mainnet/vault";
 import type { TrackedReserve } from "@/chain/ours";
 import { useMw } from "./ctx";
+import { personLabel } from "./ui";
 import { R, net, useResource, useResources, useWatchList, type View } from "./data";
 import { Amt, UNKNOWN_DENOM, amtText, entryDenom, servedDenoms, type EntryDenom } from "./denom";
 import { newestNotes } from "./Activity";
@@ -80,7 +81,8 @@ export interface OwnMoney { pay: Payable; gate: View<TrackedGate<TrackedReserve>
 export function useOwnMoney(me: string, enabled = true): OwnMoney {
   const { height, entries } = useMw();
   // the key's own reserve, never one planted under it (wallet-t3 P2: the reserve screen's rule, trackedGateOf)
-  const gate = useResource(R.trackedGate(me), { everyMs: 120_000, enabled: enabled && !!me });
+  // (its first read goes ahead of the polls that wait: it is the second sum of the screen)
+  const gate = useResource(R.trackedGate(me), { everyMs: 120_000, enabled: enabled && !!me, first: "user" });
   // the list itself comes with the gate's answer (data.ts); asked on its own only when that did not bring it
   const listed = useResource(R.reservesOf(me), { everyMs: 180_000, enabled: enabled && (gate.at !== null || gate.problem !== null) });
   const creating = entries.find((e) => e.pub === me && blocksNewT1In(e, "erg"))?.state ?? null;
@@ -129,7 +131,7 @@ export function usePayees(me: string, watch: readonly WatchedIssuer[], served: R
 // ─── the lines ──────────────────────────────────────────────────────────────────────────────────
 
 export function Who({ pk, name }: { pk: string; name: string | null }) {
-  return name ? <>{name}</> : <span className="mono">{short(pk, 6, 4)}</span>;
+  return name ? <>{name}</> : <span className="mono">{personLabel(pk)}</span>;
 }
 
 function Line({ pk, name, sub, value, warn }: { pk: string; name: string | null; sub: ReactNode; value: ReactNode; warn?: boolean }) {

@@ -517,14 +517,17 @@ function RedeemForm() {
           {pair.problem && <p className="pw-help"><ProblemText p={pair.problem} what="read" /></p>}
         </div>
         <aside className="pw-flow-s">
-          <section>
-            <h2>{t("mw.p2.red.nextT")}</h2>
-            <ol className="mw-facts">
-              <li>{t("mw.p2.red.next1")}</li>
-              <li>{t("mw.p2.red.next2")}</li>
-              <li>{t("mw.p2.red.next3")}</li>
-            </ol>
-          </section>
+          {/* the steps ahead: on the sent screen they are behind, the progress above says where it is */}
+          {phase.k !== "sent" && (
+            <section>
+              <h2>{t("mw.p2.red.nextT")}</h2>
+              <ol className="mw-facts">
+                <li>{t("mw.p2.red.next1")}</li>
+                <li>{t("mw.p2.red.next2")}</li>
+                <li>{t("mw.p2.red.next3")}</li>
+              </ol>
+            </section>
+          )}
           {recent.length > 0 && (
             <section>
               <h2>{t("mw.red.recentT")}</h2>

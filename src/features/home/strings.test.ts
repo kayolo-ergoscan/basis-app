@@ -1,4 +1,4 @@
-// Home strings: both languages, the copy rules (PRODUCT §1), and the first screen a newcomer reads — what it is and why
+// Strings of the former front page (/story): both languages, the copy rules (PRODUCT §1), and the first screen a newcomer reads — what it is and why
 // in two sentences, one main button «Начать здесь»/Start here to the sandbox, the sandbox wallet named honestly.
 import { describe, expect, it } from "vitest";
 import { CLIENTS_HREF, faq, moments } from "@/content";

@@ -3,14 +3,15 @@
 // not a reserve yet: creating the reserve is the next step.
 import { useMemo, useState } from "react";
 import { useT } from "@/app/lang";
-import { AmountInput, Callout, Card, CopyButton, Field, Key, Lamp, int } from "@/ui";
+import { AmountInput, CopyButton, Field, Key, int } from "@/ui";
 import { MINER_FEE_NANOERG, RESERVE_DEFAULT_CAP_NANOERG, RESERVE_MIN_NANOERG } from "@/mainnet/tx";
 import { balanceOf, ergInput, parseErg, spendable } from "@/mainnet/flows";
 import { mempoolInflow } from "@/mainnet/net";
 import { QrCode } from "../lib/qr";
+import { blocksNewT1In } from "@/mainnet/vault";
 import { useMw } from "./ctx";
 import { R, inFlightOf, useResource, useUnspent } from "./data";
-import { ChainLink, Erg, ProblemText, Steps, TimeHint, ergText } from "./ui";
+import { ChainLink, Erg, Flow, ProblemText, Track, ergText } from "./ui";
 import { Gate } from "./gate";
 import { FundTokensHint } from "./denom";
 
@@ -33,68 +34,69 @@ export function FundScreen() {
   const ready = need !== null && have >= need;
   const lastHeight = un.value?.boxes.reduce((m, u) => Math.max(m, u.height ?? 0), 0) ?? 0;
 
+  // the sum for a deposit is asked only of a key that has none yet (the wallet's own answer, nothing read for it)
+  const gate = useResource(me ? R.trackedGate(me.pub) : null, { enabled: false }).value;
+  const making = !!me && entries.some((e) => e.pub === me.pub && blocksNewT1In(e, "erg"));
+  const plan = !making && gate?.k !== "own";
+  const problem = un.problem ?? mem.problem;
+  const status = incoming[0] ? <>{t("mw.p3.fund.seen")} <ChainLink kind="tx" id={incoming[0].id} /></>
+    : have > 0n ? (lastHeight ? t("mw.p3.fund.here", { h: int(lastHeight) }) : null) : bal ? t("mw.p3.fund.wait") : t("mw.top.loading");
+
+  const now = (
+    <section className="pw-sum" aria-live="polite">
+      <h2>{t("mw.p3.fund.now")}</h2>
+      <div className="pw-big">{bal ? <Erg nano={bal.nano} /> : <span aria-hidden="true">—</span>}</div>
+      {status && <p>{status}</p>}
+      {bal && bal.tokenBoxes > 0 && <p>{t("mw.fund.tokens", { n: bal.tokenBoxes })}</p>}
+      {bal && bal.inFlight > 0 && <p>{t("mw.fund.inFlight", { n: bal.inFlight })}</p>}
+      {un.value && !un.value.complete && <p>{t("mw.fund.partial")}</p>}
+      {problem && <p className="warn"><ProblemText p={problem} what="read" /></p>}
+      {plan && ready && <Key variant="primary" size="lg" to="/wallet/mainnet/reserve" block icon="coin">{t("mw.fund.toReserve")}</Key>}
+    </section>
+  );
+
   return (
     <Gate vault={vault} state={state}>
       {me && (
-        <div className="mw-grid">
-          <div className="mw-main">
-            <header className="mw-screen-h">
-              <h1 className="t-h2">{t("mw.fund.h")}</h1>
-              <p className="t-lede">{t("mw.fund.lede")}</p>
-            </header>
-            <Card title={t("mw.fund.addrT")}>
-              <div className="mw-qr-wrap">
-                <div className="mw-qr"><QrCode text={me.address} size={204} label={t("mw.fund.qr")} /></div>
-                <div className="mw-form">
-                  <div className="label">{t("mw.fund.addr")}</div>
-                  <div className="mono mw-break mw-addr">{me.address}</div>
-                  <div className="mw-actions"><CopyButton value={me.address} label={t("mw.fund.copy")} /></div>
-                  <p className="t-small">{t("mw.fund.own")}</p>
-                  <FundTokensHint />
-                </div>
-              </div>
-            </Card>
-            <Card title={t("mw.fund.planT")}>
-              <div className="mw-form">
-                <Field label={t("mw.fund.amount")} help={t("mw.fund.amountHelp", { min: ergText(RESERVE_MIN_NANOERG), max: ergText(RESERVE_DEFAULT_CAP_NANOERG) })}
-                  error={amountText && amount === null ? t("mw.amount.bad") : undefined}>
-                  <AmountInput value={amountText} onChange={setAmountText} />
-                </Field>
-                {need !== null && missing === 0n && <p className="t-body mw-send">{t("mw.fund.enough")}</p>}
-                {need !== null && missing > 0n && (
-                  <p className="t-body mw-send">
-                    {t("mw.fund.send")} <b><Erg nano={missing} /></b>
-                    <span className="t-small mw-dim"> · {t("mw.fund.sendWhy", { fee: ergText(T1_FEE_ALLOWANCE), miner: ergText(MINER_FEE_NANOERG) })}</span>
-                  </p>
-                )}
-                <Callout tone="policy" title={t("mw.fund.notReserveT")}>{t("mw.fund.notReserveB")}</Callout>
-              </div>
-            </Card>
+        <Flow
+          title={t("mw.fund.h")}
+          lede={t("mw.fund.lede")}
+          top={plan && <Track road="pay" at={0} />}
+          side={(
+            <>
+              {have === 0n && now}
+              {plan && (
+                <section>
+                  <h2>{t("mw.fund.planT")}</h2>
+                  <Field label={t("mw.fund.amount")} help={t("mw.fund.amountHelp", { min: ergText(RESERVE_MIN_NANOERG), max: ergText(RESERVE_DEFAULT_CAP_NANOERG) })}
+                    error={amountText && amount === null ? t("mw.amount.bad") : undefined}>
+                    <AmountInput value={amountText} onChange={setAmountText} />
+                  </Field>
+                  {need !== null && missing === 0n && <p>{t("mw.fund.enough")}</p>}
+                  {need !== null && missing > 0n && (
+                    <p>{t("mw.fund.send")} <b><Erg nano={missing} /></b>: {t("mw.fund.sendWhy", { fee: ergText(T1_FEE_ALLOWANCE), miner: ergText(MINER_FEE_NANOERG) })}.</p>
+                  )}
+                  <p className="pw-help">{t("mw.fund.notReserveB")}</p>
+                </section>
+              )}
+            </>
+          )}
+        >
+          {/* money is here: what to do with it comes before the way to send more */}
+          {have > 0n && now}
+          <div className="pw-qr">
+            <div className="mw-qr"><QrCode text={me.address} size={232} label={t("mw.fund.qr")} /></div>
           </div>
-          <aside className="mw-side">
-            <Card title={t("mw.fund.watchT")} aside={<Lamp state={mem.problem || un.problem ? "stale" : "live"} label={t("mw.fund.watching")} />}>
-              <div className="mw-form">
-                <Steps label={t("mw.fund.watchT")} items={[
-                  { id: "wait", label: t("mw.fund.s.wait"), sub: <TimeHint k="deposit" />, state: incoming.length || have > 0n ? "done" : "now" },
-                  { id: "seen", label: t("mw.fund.s.seen"), sub: incoming[0] ? <ChainLink kind="tx" id={incoming[0].id} /> : undefined, state: incoming.length ? "now" : have > 0n ? "done" : "todo" },
-                  { id: "conf", label: t("mw.fund.s.confirmed"), sub: lastHeight ? t("mw.fund.atBlock", { h: int(lastHeight) }) : undefined, state: have > 0n ? "done" : "todo" },
-                  { id: "ready", label: t("mw.fund.s.ready"), sub: ready ? undefined : need !== null ? t("mw.fund.s.readyNeed", { need: ergText(need) }) : undefined, state: ready ? "done" : "todo" },
-                ]} />
-                <div className="mw-figure">
-                  <span className="label">{t("mw.fund.balance")}</span>
-                  <b>{bal ? <Erg nano={bal.nano} /> : "—"}</b>
-                  {bal && bal.tokenBoxes > 0 && <span className="t-small mw-dim">{t("mw.fund.tokens", { n: bal.tokenBoxes })}</span>}
-                  {bal && bal.inFlight > 0 && <span className="t-small mw-dim">{t("mw.fund.inFlight", { n: bal.inFlight })}</span>}
-                  {un.value && !un.value.complete && <span className="t-small mw-dim">{t("mw.fund.partial")}</span>}
-                </div>
-                {(un.problem || mem.problem) && <p className="t-small"><ProblemText p={(un.problem ?? mem.problem)!} what="read" /></p>}
-                <p className="t-small mw-dim">{t("mw.fund.cadence")}</p>
-                {ready && <Key variant="primary" to="/wallet/mainnet/reserve" block icon="coin">{t("mw.fund.toReserve")}</Key>}
-              </div>
-            </Card>
-            <Callout tone="calm">{t("mw.warn.small")}</Callout>
-          </aside>
-        </div>
+          <div className="mw-form">
+            <div className="mono mw-break mw-addr">{me.address}</div>
+            <div><CopyButton value={me.address} label={t("mw.fund.copy")} /></div>
+          </div>
+          <ul className="pw-notes">
+            <li>{t("mw.warn.small")}</li>
+            <li>{t("mw.fund.own")}</li>
+          </ul>
+          <FundTokensHint />
+        </Flow>
       )}
     </Gate>
   );

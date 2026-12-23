@@ -46,6 +46,9 @@ export function RentNote({ box, denom, tip, fresh }: { box: Omit<ErgoBox, "boxId
   const vars = { fee: ergText(r.fee), bytes: int(r.bytes), factor, h: int(r.eligibleAt), when: r.blocksLeft === null ? "—" : whenText(lang, r.blocksLeft), value: ergText(box.value), sym: denomSymbol(denom) };
   return (
     <Callout tone={rentTone(r)} title={fresh ? t("mw.rent.freshT") : t("mw.rent.T")}>
+      <p>{t(r.due === "now" ? "mw.p3.rent.now" : "mw.p3.rent.short")}</p>
+      <details className="pw-small">
+        <summary>{t("mw.p3.rent.more")}</summary>
       <p>{r.whole ? t(token ? "mw.rent.wholeTok" : "mw.rent.whole", vars) : t("mw.rent.fee", vars)}</p>
       {r.due === "now" && <p><b>{t("mw.rent.now")}</b></p>}
       {r.whole && !token && (
@@ -56,14 +59,16 @@ export function RentNote({ box, denom, tip, fresh }: { box: Omit<ErgoBox, "boxId
         </p>
       )}
       <p className="t-small mw-dim">{t("mw.rent.clock")}</p>
+      </details>
     </Callout>
   );
 }
 
 /** RentNote for a reserve box known by id (the tracker's entry names it): read once from /v1, nothing while loading. */
-export function BoxRentById({ id, denom }: { id: string; denom: Denomination }) {
+export function BoxRentById({ id, denom, when }: { id: string; denom: Denomination; /** "near": only a charge less than a year away; "far": only a later one */ when?: "near" | "far" }) {
   const { height } = useMw();
   const b = useResource(R.box(id));
   if (!b.value) return null;
+  if (when && (boxRent(b.value.box, height).due === "far") !== (when === "far")) return null;
   return <RentNote box={b.value.box} denom={denom} tip={height} />;
 }

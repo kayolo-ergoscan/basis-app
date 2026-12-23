@@ -13,7 +13,6 @@
 .nav-links a:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .nav-links a.on { color: var(--ink); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--rule-2); }
 .nav-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.nav .menu-k { display: none; }
 /* the block: a small pill, the word kept (a bare number reads as nothing) */
 .nav .chip.height { height: 30px; padding: 0 10px; gap: 6px; font: 500 12px/1 var(--f-ui); border-radius: 10px; }
 .nav .chip.height b { font-weight: 600; }
@@ -62,25 +61,14 @@ html.switching .shell-main { opacity: .72; transition: opacity var(--t-base) var
 footer.foot { padding: 0 0 60px; background: var(--bg-2); }
 footer.foot .foot-town { height: clamp(84px, 6.2vw, 120px); margin-bottom: 34px; background: var(--bg); }
 footer.foot .f-word { font: 700 16px/1 var(--f-display); letter-spacing: -.03em; }
-footer.foot .f-unoff { font: 500 11.5px/1 var(--f-ui); color: var(--ink-3); }
 footer.foot .container { display: flex; justify-content: space-between; gap: 24px 40px; flex-wrap: wrap; font: 400 13px/1.5 var(--f-ui); color: var(--ink-3); }
 footer.foot .f-brand { display: grid; gap: 8px; max-width: 420px; }
 footer.foot .f-brand b { color: var(--ink); font-weight: 600; }
-footer.foot nav { display: flex; gap: 10px 28px; flex-wrap: wrap; align-items: flex-start; }
-footer.foot .f-col { display: grid; gap: 6px; align-content: start; }
-footer.foot .f-col a { color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
-footer.foot .f-col a:hover { color: var(--ink); }
-footer.foot .f-col .mono { font-size: 11.5px; color: var(--ink-3); }
+footer.foot nav { display: flex; gap: 4px 28px; flex-wrap: wrap; align-items: center; }
+footer.foot nav a { display: inline-flex; align-items: center; min-height: 44px; font: 600 14.5px/1.2 var(--f-ui); color: var(--ink-2); }
+footer.foot nav a:hover { color: var(--ink); }
 
 /* ============ menu sheet (≤ 1280: links fold into the menu) ============ */
-.menu-links { display: grid; gap: 2px; }
-.menu-brand { font: 700 18px/1 var(--f-display); letter-spacing: -.03em; }
-.menu-links a { display: flex; align-items: center; gap: 14px; padding: 12px 12px; border-radius: 12px; font: 600 16px/1.2 var(--f-ui); color: var(--ink-2); }
-.menu-links a svg { width: 20px; height: 20px; color: var(--ink-3); }
-.menu-links a.on { color: var(--ink); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--rule-2); }
-.menu-links a.on svg { color: var(--ink); filter: drop-shadow(0 0 6px var(--glow-lamp)); }
-.menu-links a:hover { color: var(--ink); }
-.menu-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 14px 4px 0; border-top: 1px solid var(--rule); margin-top: 12px; }
 
 /* ============ shortcuts sheet ============ */
 .keys-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; align-items: center; font: 400 14px/1.4 var(--f-ui); color: var(--ink-2); }
@@ -90,14 +78,17 @@ footer.foot .f-col .mono { font-size: 11.5px; color: var(--ink-3); }
 /* ============ phone tab bar: 84 px glass ============ */
 .tabbar { display: none; }
 @media (max-width: 640px) {
-  .tabbar { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; height: calc(84px + env(safe-area-inset-bottom) * .4); padding: 8px 10px 0; display: grid; grid-template-columns: repeat(4, 1fr);
-    background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--rule); }
-  .tabbar a { display: grid; justify-items: center; align-content: start; gap: 4px; color: var(--ink-3); font: 600 11px/1.2 var(--f-ui); padding-top: 4px; min-height: 48px; border-radius: 12px; position: relative; }
+  .tabbar { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; height: calc(84px + env(safe-area-inset-bottom) * .4); padding: 8px 10px 0; display: grid; grid-template-columns: repeat(2, 1fr);
+    background: var(--bg); border-top: 1px solid var(--rule); }
+  .tabbar a { display: grid; justify-items: center; align-content: start; gap: 4px; color: var(--ink-3); font: 600 12px/1.2 var(--f-ui); padding-top: 4px; min-height: 48px; border-radius: 12px; position: relative; }
   .tabbar a.on { color: var(--ink); }
   .tabbar a.on svg { color: var(--ink); filter: drop-shadow(0 0 6px var(--glow-lamp)); }
   .tabbar a.on::before { content: ''; position: absolute; top: -8px; left: 50%; width: 22px; height: 3px; margin-left: -11px; border-radius: 0 0 3px 3px; background: var(--lamp); box-shadow: var(--glow-metal); }
   .tabbar a svg { width: 24px; height: 24px; }
   .shell-body { padding-bottom: 84px; }
+  /* what gets focus or is scrolled to never stops under the fixed bar */
+  html { scroll-padding-bottom: 96px; }
+  #main { overflow-x: clip; }
 }
 
 /* ============ 404 ============ */
@@ -107,18 +98,14 @@ footer.foot .f-col .mono { font-size: 11.5px; color: var(--ink-3); }
 .nf .acts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 26px; }
 
 /* ============ responsive ============ */
-/* four places fit down to 900 px in both languages once the brand line and the pill step out */
 @media (max-width: 1200px) { .nav .brand-sub { display: none; } }
 @media (max-width: 1060px) { .nav .nav-right .chip { display: none; } .qc .kbd { display: none; } }
-@media (max-width: 900px) {
-  .nav-links { display: none; }
-  .nav .menu-k { display: inline-flex; }
-}
 @media (max-width: 1000px) {
   /* the height pill keeps its word («Блок 1 922 434»): a bare number reads as nothing (UX review, 22 Nov 2026) */
   .nf { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
+  .nav-links { display: none; }
   .nav { height: 56px; }
   .nav .container { gap: 12px; }
   .nav .chip, .nav .brand-sub, .nav .hide-s { display: none; }
@@ -126,17 +113,12 @@ footer.foot .f-col .mono { font-size: 11.5px; color: var(--ink-3); }
   .banner p { font-size: 12px; line-height: 1.35; }
   .nav-gap { height: 56px; }
   .shell-body { min-height: calc(100vh - 56px); min-height: calc(100dvh - 56px); }
-  /* footer links: the address goes under its label instead of squeezing beside it */
-  footer.foot .f-col a { display: grid; grid-template-columns: 15px minmax(0, 1fr); column-gap: 8px; align-items: center; }
-  footer.foot .f-col a .mono { grid-column: 2; overflow-wrap: anywhere; }
   .wordmark { font-size: 19px; }
   .shell-tape { display: none; }
 }
 @media (max-width: 1000px) { .shell-tape { display: none; } }
 /* the page heading takes focus after a navigation (frame.tsx): no ring on a heading that is not a control */
 #main h1[tabindex="-1"]:focus, #main h1[tabindex="-1"]:focus-visible { outline: none; box-shadow: none; }
-/* footer links stay on one line (the RU «UI‑кит» uses a no-break hyphen) */
-footer.foot .f-col a, footer.foot .f-col button { white-space: nowrap; }
 /* ⌘K on touch: no key legend and no keyboard footer (they mean nothing without a keyboard; the query gets the width) */
 @media (pointer: coarse) { .cmdk .cmdk-mod, .cmdk .foot { display: none; } }
 .chip.height .off { color: var(--ink-3); font: 500 12px/1 var(--f-ui); }

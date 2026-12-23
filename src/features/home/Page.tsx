@@ -1,6 +1,7 @@
-// / — the story told once: the hero (the town at night, one sentence, two actions, the live strip), «How it works» as
+// /story — the former front page (Dec 2026: / is features/front), the story told once: the hero (the town at night, one sentence, two actions, the live strip), «How it works» as
 // three lit stops with the note signed live in this page, the three doors (and one line for developers), mainnet now
 // and three FAQ questions. The five moments, the money spectrum, the roles and the ten steps live in Learn.
+import "@/ui/night-scene.css";
 import "./home.css";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -27,7 +28,7 @@ export default function HomePage() {
     store.start();
     return () => store.stop();
   }, [store]);
-  // "/#mainnet", "/#faq" (command palette, links): the shell scrolls to a #hash at 0 / 350 / 900 ms; this lazy
+  // "/story#mainnet", "/story#faq" (command palette, links): the shell scrolls to a #hash at 0 / 350 / 900 ms; this lazy
   // page may mount later than that on a cold load, so it lands the anchor once more itself (instant, the same
   // target, so the two never fight). Sections tuck their top padding under the nav (home.css scroll-margin).
   const { hash, key } = useLocation();

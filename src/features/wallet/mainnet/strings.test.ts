@@ -2,6 +2,7 @@
 // bans (the shell's lists, src/app/i18n.test.ts). Then key setup's warnings and the seed tab's words.
 import { describe, expect, it } from "vitest";
 import strings from "./strings";
+import gateSrc from "./gate.tsx?raw";
 import startSrc from "./Start.tsx?raw";
 import requestSrc from "./request.tsx?raw";
 
@@ -28,11 +29,14 @@ describe("mainnet wallet strings", () => {
 
 describe("key setup: the form first, every warning kept", () => {
   it("the four warnings are one list, shown under «More» before a key exists and in the page once it does", () => {
-    const list = startSrc.slice(startSrc.indexOf("function WarnList()"), startSrc.indexOf("function Hero("));
+    const list = gateSrc.slice(gateSrc.indexOf("function WarnList()"), gateSrc.indexOf("const MAX_FILE"));
     for (const k of ["small", "key", "storage", "experimental"]) expect([k, list.includes(`t("mw.warn.${k}")`)]).toEqual([k, true]);
     expect(startSrc).toMatch(/<details className="mw-warn-more">\s*<summary>\{t\("mw\.start\.warnMore"\)\}<\/summary>\s*<WarnList \/>/);
-    expect(startSrc).toMatch(/state\.status === "none"\) \{\s*body = \(\s*<>\s*<WarnLine \/>\s*<Seg /);
-    expect(startSrc).toContain('<Hero warnings={state.status !== "none" && state.status !== "loading"} />');
+    // the line stands right before «I understand» in every way to make a key, and before «Restore the key»
+    expect(startSrc).toMatch(/<WarnLine \/>\s*<Switch checked=\{ok\}/);
+    expect(startSrc).toMatch(/<WarnLine \/>\s*<Key variant="primary" size="lg" type="submit" block disabled=\{!pass \|\| busy\}/);
+    // and all four, unfolded, beside the backup step
+    expect(gateSrc.slice(gateSrc.indexOf("function BackupFirst("))).toMatch(/<WarnList \/>[\s\S]*<BackupSteps \/>/);
     expect(EN["mw.start.warnLine"]).toBe("The key lives only in this browser; only the backup file and its passphrase bring it back. Small amounts only.");
     expect(RU["mw.start.warnLine"]).toBe("Ключ хранится только в этом браузере, вернуть его можно только файлом копии и паролем. Только небольшие суммы.");
   });

@@ -1,15 +1,15 @@
-// The tracker section's addresses: the menu's «Трекер» opens ErgoScan's real tracker (/tracker/mainnet), the sandbox
-// console is /tracker/practice and is the switch's second tab («Учебный»/Practice), every link that means the sandbox
-// console names /tracker/practice, and the old addresses keep working (/tracker and unknown sub-pages redirect).
+// The tracker section's addresses: /tracker opens ErgoScan's real tracker (/tracker/mainnet), the sandbox console is a
+// page of its own at /tracker/practice, every link that means the sandbox console names it, and the old addresses keep
+// working (/tracker and unknown sub-pages redirect).
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, describe, expect, it } from "vitest";
 import { getLang, setLang, translate } from "@/app/lang";
 import { hrefOf, NAV } from "@/app/routes";
 import { personas } from "@/content";
-import "./Page"; // merges the lazy strings, typeset as on the site
+import TrackerPage from "./Page"; // also merges the lazy strings, typeset as on the site
 import pageSrc from "./Page.tsx?raw";
-import { ModeSwitch, SubNav, TRACKER_HOME, TRACKER_PRACTICE, trackerHomeOf } from "./parts";
+import { TRACKER_HOME, TRACKER_PRACTICE, trackerHomeOf } from "./parts";
 import route from "./route";
 
 type Lang = "en" | "ru";
@@ -25,15 +25,12 @@ function render(at: string, node: JSX.Element): string {
   }
 }
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-const text = (html: string) => html.replace(/<[^>]+>/g, "");
-/** The opening tag of the link to `href` (attributes in any order). */
-const linkTo = (html: string, href: string) => html.match(new RegExp(`<a [^>]*href="${href}"[^>]*>`))?.[0] ?? "";
 
 const was = getLang();
 afterAll(() => setLang(was));
 
 describe("tracker addresses", () => {
-  it("the menu's «Трекер» is /tracker, and /tracker opens ErgoScan's tracker on mainnet", () => {
+  it("/tracker opens ErgoScan's tracker on mainnet", () => {
     expect(NAV.map((r) => r.id)).toContain("tracker");
     expect(hrefOf(route)).toBe("/tracker");
     expect(TRACKER_HOME).toBe("/tracker/mainnet");
@@ -80,35 +77,18 @@ describe("tracker addresses", () => {
 });
 
 for (const lang of ["en", "ru"] as Lang[]) {
-  describe(`tracker switch, ${lang.toUpperCase()}`, () => {
-    const T = (k: string) => translate(k, undefined, lang);
-
-    it("mainnet is the first tab, the practice tracker the second", () => {
-      setLang(lang);
-      const html = render(TRACKER_PRACTICE, <ModeSwitch mode="sim" />);
-      expect(hrefs(html)).toEqual([TRACKER_HOME, TRACKER_PRACTICE]);
-      const s = text(html);
-      expect(s.indexOf(T("tracker.mode.main"))).toBeGreaterThan(-1);
-      expect(s.indexOf(T("tracker.mode.sim"))).toBeGreaterThan(s.indexOf(T("tracker.mode.main")));
-      expect(T("tracker.mode.sim")).toBe(lang === "ru" ? "Учебный" : "Practice");
-      expect(linkTo(html, TRACKER_PRACTICE)).toContain('aria-current="page"');
-      expect(linkTo(html, TRACKER_HOME)).not.toContain("aria-current");
-    });
-
-    it("the practice page says it is a practice tracker with play money, and where the real one is", () => {
-      const plain = (x: string) => x.replace(/[\u00a0\u2009\u2060]/g, " ").replace(/ {2,}/g, " ");
-      expect(plain(T("tracker.h1"))).toBe(lang === "ru" ? "Учебный *трекер*" : "Practice *tracker*");
-      expect(plain(T("tracker.lede"))).toMatch(lang === "ru" ? /^Это учебный трекер песочницы, деньги игровые\..*на вкладке «Основная сеть»\.$/ : /^This is the sandbox's practice tracker; the money is play money\..*on the Mainnet tab\.$/);
-      expect(T("tracker.lede")).toContain(T("tracker.mode.main") === "Mainnet" ? "Mainnet" : "Основная сеть");
-    });
-
-    it("the console tab of the sub-nav is on for both modes and opens mainnet", () => {
-      setLang(lang);
-      for (const at of [TRACKER_HOME, TRACKER_PRACTICE]) {
-        const html = render(at, <SubNav />);
-        expect(hrefs(html)[0]).toBe(TRACKER_HOME);
-        expect(linkTo(html, TRACKER_HOME)).toContain('class="on"');
-      }
-    });
+  it(`the practice page says it is a practice tracker with play money, and that the real one is elsewhere (${lang})`, () => {
+    const T = (k: string) => translate(k, undefined, lang).replace(/[\u00a0\u2009\u2060]/g, " ").replace(/ {2,}/g, " ");
+    expect(T("tracker.h1")).toBe(lang === "ru" ? "Учебный *трекер*" : "Practice *tracker*");
+    expect(T("tracker.lede")).toMatch(lang === "ru" ? /^Это учебный трекер песочницы, деньги игровые\..*У настоящего трекера ErgoScan своя страница\.$/ : /^This is the sandbox's practice tracker; the money is play money\..*real tracker has its own page\.$/);
   });
 }
+
+it("every tracker page has one way back: the real tracker to the list, its own pages to it, the practice one to the sandbox", () => {
+  setLang("en");
+  const back = (at: string) => hrefs(render(at, <TrackerPage />))[0];
+  expect(back("/tracker/mainnet")).toBe("/about");
+  expect(back("/tracker/run")).toBe(TRACKER_HOME);
+  expect(back("/tracker/api")).toBe(TRACKER_HOME);
+  expect(back(TRACKER_PRACTICE)).toBe("/play");
+});

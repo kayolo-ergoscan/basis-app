@@ -13,12 +13,12 @@ import { receiptLink, type NoteReceipt } from "@/mainnet/flows";
 import type { VaultState } from "@/mainnet/vault";
 import { QrCode } from "../lib/qr";
 import { T1_FEE_ALLOWANCE } from "./Fund";
-import { ergText } from "./ui";
+import { ergText, personLabel } from "./ui";
 import { Amt, amtText } from "./denom";
 import { clearPending, keepPending, openRequest, pendingNow, usePendingHash, type OpenRequest } from "./reqlink";
 
 /** Who asks: the name from the link, or the short key. */
-const whoOf = (o: OpenRequest) => o.labels.name ?? short(o.req.to, 4, 4);
+const whoOf = (o: OpenRequest) => o.labels.name ?? personLabel(o.req.to);
 
 /** The request: who asks, how much, what for, the key (longer than in the heading, to check against the receiver) and
  *  the network. `compact` (above the Pay form, a key at hand): the amount beside who asks. */

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/app/lang";
 import { Field, Icon, Key, KeySeal, TextInput, short } from "@/ui";
 import { p2pkAddress } from "@/mainnet/tx";
+import { personLabel } from "./ui";
 
 export interface Known { pk: string; name: string | null; sub?: ReactNode; value?: ReactNode }
 
@@ -25,7 +26,7 @@ export function KnownList({ people, onPick, label }: { people: readonly Known[];
           <li key={x.pk}>
             <button type="button" className="pw-row" onClick={() => onPick(x.pk)}>
               <KeySeal pk={x.pk} size="sm" />
-              <span className="pw-row-t"><b>{x.name ?? <span className="mono">{short(x.pk, 6, 4)}</span>}</b>{x.sub && <small>{x.sub}</small>}</span>
+              <span className="pw-row-t"><b>{x.name ?? <span className="mono">{personLabel(x.pk)}</span>}</b>{x.sub && <small>{x.sub}</small>}</span>
               {x.value && <span className="pw-row-v">{x.value}</span>}
               <Icon name="right" size={16} />
             </button>
@@ -44,7 +45,7 @@ export function Chosen({ pk, name, onChange, children }: { pk: string; name: str
     <div className="pw-chosen">
       <KeySeal pk={pk} size="sm" />
       <div>
-        <b>{name ?? <span className="mono">{short(pk, 6, 4)}</span>}</b>
+        <b>{name ?? <span className="mono">{personLabel(pk)}</span>}</b>
         <span className="mono mw-break">{addressOf(pk)}</span>
         {children}
       </div>

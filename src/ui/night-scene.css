@@ -1,0 +1,32 @@
+/* The town at night by day and by dark (Town.tsx NightScene): imported by the pages that draw it. */
+/* the scene's own paint: far row hazy, near row dark with big windows; Day keeps the same rows in daylight */
+.night-scene { display: block; width: 100%; height: 100%; }
+.night-scene .ns-stars circle { fill: var(--town-star); }
+.night-scene .ns-moon { fill: color-mix(in srgb, var(--moon) 18%, #F6F2E4); }
+.night-scene .ns-moon-shade { display: none; }
+.night-scene .ns-halo-0 { stop-color: var(--moon); stop-opacity: .26; }
+.night-scene .ns-halo-1 { stop-color: var(--moon); stop-opacity: 0; }
+.night-scene .ns-haze-0 { stop-color: var(--bg); stop-opacity: 0; }
+.night-scene .ns-haze-1 { stop-color: var(--bg-2); stop-opacity: .7; }
+.night-scene .sk-wall { fill: var(--town-wall); }
+.night-scene .sk-win { fill: var(--town-win); }
+.night-scene .sk-lit { fill: var(--lamp); }
+.night-scene .sk-moon { fill: var(--moon); }
+.night-scene .sk-street { fill: var(--town-street); }
+.night-scene .ns-far .sk-wall { fill: color-mix(in srgb, var(--town-wall) 62%, var(--bg)); }
+.night-scene .ns-far .sk-win { fill: color-mix(in srgb, var(--town-win) 55%, var(--bg)); }
+.night-scene .ns-far :is(.sk-lit, .sk-moon) { opacity: .45; }
+.night-scene .ns-mid .sk-lit, .night-scene .ns-mid .sk-moon { opacity: .75; }
+.night-scene .ns-near .sk-wall { fill: color-mix(in srgb, var(--town-wall) 72%, #050712); }
+.night-scene .ns-near .sk-lit { filter: drop-shadow(0 0 6px var(--glow-lamp)); }
+.night-scene .sk-tower .sk-face { fill: var(--bg-2); stroke: var(--moon); stroke-width: 2.5; }
+.night-scene .sk-tower .sk-hands { stroke: var(--moon); stroke-width: 2.5; stroke-linecap: round; fill: none; }
+.night-scene .sk-tower .sk-face-glow { fill: var(--moon); opacity: .1; }
+.night-scene .sk-tower.pulse-on .sk-face-glow { animation: sk-glow var(--t-pulse) var(--ease-io) 1; }
+.night-scene .sk-tower.pulse-on .sk-face { animation: sk-face var(--t-pulse) var(--ease-io) 1; }
+:root[data-theme="light"] .night-scene .ns-moon { fill: #FFF6D8; }
+:root[data-theme="light"] .night-scene .ns-halo-0 { stop-color: var(--lamp); stop-opacity: .35; }
+:root[data-theme="light"] .night-scene .ns-halo-1 { stop-color: var(--lamp); }
+:root[data-theme="light"] .night-scene .ns-near .sk-wall { fill: color-mix(in srgb, var(--town-wall) 82%, var(--ink)); }
+:root[data-theme="light"] .night-scene .ns-far .sk-wall { fill: color-mix(in srgb, var(--town-wall) 45%, var(--bg)); }
+:root[data-theme="light"] .night-scene .ns-near .sk-lit { filter: none; }

@@ -11,7 +11,7 @@ import type { JournalEntry, JournalMetaValue, MainnetVault } from "@/mainnet/vau
 import { localProblem, type Problem } from "@/mainnet/net";
 import { useMw } from "./ctx";
 import { broadcastEntry, net, resend } from "./data";
-import { ChainLink, Erg, ProblemText, Steps, TimeHint, TxReview, useVaultError, type StepItem } from "./ui";
+import { ChainLink, Erg, LastAnswer, ProblemText, Steps, TimeHint, TxReview, useVaultError, type StepItem } from "./ui";
 
 export interface SendResult { entry: JournalEntry; problem: Problem | null }
 
@@ -178,7 +178,7 @@ export function EntryProgress({ vault, entry, tip, extra, timeKey }: { vault: Ma
       <Steps label={t("mw.track.aria")} items={entrySteps(entry, tip, t, extra)} />
       {entry.txId && <p className="t-small">{t("mw.track.tx")} <ChainLink kind="tx" id={entry.txId} /></p>}
       {timeKey && entry.state !== "final" && entry.state !== "failed" && <TimeHint k={timeKey} />}
-      {entry.error && entry.state !== "failed" && <p className="t-small mw-dim">{t("mw.track.lastError")} <q>{entry.error}</q></p>}
+      {entry.error && entry.state !== "failed" && <LastAnswer error={entry.error} />}
       {problem && <Callout tone="alarm"><ProblemText p={problem} what="broadcast" /></Callout>}
       {canResend && (
         <div className="mw-actions">

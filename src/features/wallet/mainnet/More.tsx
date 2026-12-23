@@ -12,7 +12,7 @@ export const MORE: { key: string; items: Item[] }[] = [
     ["/wallet/mainnet/fund", "fund", "in"], ["/wallet/mainnet/withdraw", "withdraw", "arrow"],
   ] },
   { key: "key", items: [["/wallet/mainnet/activity", "activity", "table"], ["/wallet/mainnet/settings", "settings", "settings"]] },
-  { key: "site", items: [["/wallet", "sandbox", "play"], ["/network", "network", "network"], ["/learn", "learn", "learn"]] },
+  { key: "site", items: [["/help", "help", "info"], ["/about", "about", "learn"]] },
 ];
 
 export function MoreScreen() {

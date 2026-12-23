@@ -22,7 +22,7 @@ import { freshHeight, refreshHeight } from "@/app/height";
 import { useMw } from "./ctx";
 import { R, inFlightOf, net, ownReserveNow, t1NftOf, useResource } from "./data";
 import { EntryProgress, send, signReserve, stuckCompletion } from "./send";
-import { BackLink, ChainLink, Erg, FlowSteps, OtherBoxesNote, OwnReserveRefusal, ProblemText, TimeHint, TxReview, ergText, trustText, useVaultError } from "./ui";
+import { BackLink, ChainLink, Erg, Flow, FlowSteps, OtherBoxesNote, OwnReserveRefusal, ProblemText, TxReview, ergText, trustText, useVaultError } from "./ui";
 import { Gate } from "./gate";
 import { Amt, DenomSwitch, amtText, denomQuery, entryDenom, tokenOf, useDenom, useDenomPhase } from "./denom";
 
@@ -46,19 +46,20 @@ export function RefundFacts({ r7, tip }: { r7: bigint; tip: number | null }) {
   const unlock = r7 + BigInt(REFUND_PERIOD_BLOCKS);
   return (
     <div className="mw-form">
-      <div className="mw-figs">
-        <div className="mw-figure"><span className="label">{t("mw.ref.startedAt")}</span><b className="num">{int(Number(r7))}</b></div>
-        <div className="mw-figure"><span className="label">{t("mw.ref.unlockAt")}</span><b className="num">{int(Number(unlock))}</b></div>
-      </div>
-      {clock && (clock.open ? (
-        <Callout tone="info" title={t("mw.ref.openT")}>{t("mw.ref.openB")}</Callout>
-      ) : (
+      {clock && !clock.open && (
         <div className="mw-countdown">
           <span className="label">{t("mw.ref.left")}</span>
           <Countdown blocks={clock.blocksLeft} toggle={false} />
         </div>
-      ))}
-      <p className="t-small">{t("mw.ref.holders", { h: int(Number(unlock)) })}</p>
+      )}
+      <p>{t("mw.ref.holders")}</p>
+      <details className="pw-small">
+        <summary>{t("mw.p3.details")}</summary>
+        <dl className="pw-lines">
+          <div><dt>{t("mw.ref.startedAt")}</dt><dd>{int(Number(r7))}</dd></div>
+          <div><dt>{t("mw.ref.unlockAt")}</dt><dd>{int(Number(unlock))}</dd></div>
+        </dl>
+      </details>
     </div>
   );
 }
@@ -70,7 +71,7 @@ export function RefundScreen() {
   const [denom, setDenom] = useDenom();
   const token = tokenOf(denom);
   const chain = useResource(me ? R.reservesOnChain(me.pub, denom) : null, { height, enabled: state.backedUp });
-  const tracked = useResource(me ? R.trackedOf(me.pub) : null, { height, enabled: state.backedUp });
+  const tracked = useResource(me ? R.trackedOf(me.pub) : null, { height, enabled: state.backedUp, first: "user" });
   const [phase, setPhase] = useDenomPhase<Phase>(denom, { k: "idle" }, () => { setPass(""); setUnderstood(false); });
   const [understood, setUnderstood] = useState(false);
   const [pass, setPass] = useState("");
@@ -81,7 +82,7 @@ export function RefundScreen() {
   // lookup by token, never in the chain's listing (review 2, re-review P1-1/2); the listing only feeds the warning
   const t1Nft = useMemo(() => (me ? t1NftOf(entries, me.pub, denom) : null), [entries, me, denom]);
   const trust = me && (tracked.value !== null || !!tracked.problem) ? trustedNft({ owner: me.pub, t1Nft, tracked: tracked.value ?? null, token: tokenIdOf(denom) }) : null;
-  const held = useResource(trust?.ok ? R.reserveByNft(trust.nft) : null, { height, enabled: state.backedUp });
+  const held = useResource(trust?.ok ? R.reserveByNft(trust.nft) : null, { height, enabled: state.backedUp, first: "user" });
   const own: OwnReserve | null = !me || !trust ? null : !trust.ok ? trust
     : held.value !== null || held.at ? ownReserve({ owner: me.pub, trusted: trust, held: held.value, listing: chain.value, token: tokenIdOf(denom) }) : null;
   const ownProblem = trust?.ok && held.problem && !held.value ? held.problem : null;
@@ -243,25 +244,27 @@ export function RefundScreen() {
   ) : phase.k === "idle" && phase.notice ? <Callout tone="policy">{phase.notice}</Callout> : null;
 
   const review = phase.k === "review" && (
-    <div className="mw-form">
+    <section className="pw-sum pw-check" data-shown="">
+      <h2>{t(phase.kind === "refund-start" ? "mw.ref.rowStays" : "mw.ref.rowBack")}</h2>
+      <div className="pw-big">{token ? <Amt raw={phase.info.collateral} denom={denom} /> : <Erg nano={phase.kind === "refund-start" ? phase.info.box.value + phase.add : phase.payout!} />}</div>
       <TxReview tx={phase.tx} inputs={[phase.info.box, ...phase.inputs]} signers={[me!.pub]} height={phase.tip + 1} txId={phase.txId}
         rows={phase.kind === "refund-start" ? [
           ...(token ? [{ label: t("mw.ref.rowStays"), sub: t("mw.ref.rowR7", { h: int(Number(phase.r7!)) }), value: <Amt raw={phase.info.collateral} denom={denom} /> }, { label: t("mw.dn.rowBoxErg"), value: <Erg nano={phase.info.box.value + phase.add} /> }]
             : [{ label: t("mw.ref.rowStays"), sub: t("mw.ref.rowR7", { h: int(Number(phase.r7!)) }), value: <Erg nano={phase.info.box.value + phase.add} /> }]),
-          { label: t("mw.top.nft"), value: <span className="mono t-small mw-break">{phase.info.nft}</span> },
-          { label: t("mw.top.rowBox"), value: <ChainLink kind="box" id={phase.info.box.boxId} /> },
           ...(phase.change > 0n ? [{ label: t("mw.res.rowChange"), value: <Erg nano={phase.change} /> }] : []),
           { label: t("mw.res.rowFee"), value: <Erg nano={MINER_FEE_NANOERG} /> },
         ] : [
           ...(token ? [{ label: t("mw.ref.rowBack"), sub: t("mw.ref.rowNft"), value: <Amt raw={phase.info.collateral} denom={denom} /> }, { label: t("mw.dn.rowBackErg"), value: <Erg nano={phase.payout!} /> }]
             : [{ label: t("mw.ref.rowBack"), sub: t("mw.ref.rowNft"), value: <Erg nano={phase.payout!} /> }]),
-          { label: t("mw.top.nft"), value: <span className="mono t-small mw-break">{phase.info.nft}</span> },
-          { label: t("mw.ref.rowFromBox"), value: <ChainLink kind="box" id={phase.info.box.boxId} /> },
           { label: t("mw.res.rowFee"), value: <Erg nano={MINER_FEE_NANOERG} /> },
         ]}
         sum={{ label: phase.kind === "refund-start" ? t("mw.res.rowSpent", { n: phase.inputs.length }) : t("mw.ref.rowFrom"), value: phase.kind === "refund-start" || !token
           ? <Erg nano={phase.kind === "refund-start" ? phase.inputs.reduce((s, b) => s + b.value, 0n) : phase.info.box.value} />
           : <span><Erg nano={phase.info.box.value} /> · <Amt raw={phase.info.collateral} denom={denom} /></span> }}
+        more={[
+          { label: t("mw.top.nft"), value: <span className="mono t-small mw-break">{phase.info.nft}</span> },
+          { label: t(phase.kind === "refund-start" ? "mw.top.rowBox" : "mw.ref.rowFromBox"), value: <ChainLink kind="box" id={phase.info.box.boxId} /> },
+        ]}
         extra={<>
           <p className="t-small"><Tag tone="ok" glyph="✓">L1</Tag> <Tag tone="ok" glyph="✓">L2</Tag> {t(phase.kind === "refund-end" ? "mw.ref.checkedEnd" : "mw.top.checked", { n: phase.l2.eval?.checks.length ?? 0 })}</p>
           <button type="button" className="textlink t-small" aria-expanded={xray} onClick={() => setXray(!xray)}>{xray ? t("mw.red.hideXray") : t("mw.red.showXray")}</button>
@@ -272,22 +275,21 @@ export function RefundScreen() {
       <Field label={t("mw.pay.passAgain")} help={t("mw.ref.passWhy")} error={passWrong ? t("mw.pay.passWrong") : undefined}>
         <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />
       </Field>
-      <Key variant={phase.kind === "refund-start" ? "danger" : "primary"} hold block disabled={!pass} onAct={() => void sign()}>{phase.kind === "refund-start" ? t("mw.ref.holdStart") : t("mw.ref.holdEnd")}</Key>
+      <Key variant={phase.kind === "refund-start" ? "danger" : "primary"} size="lg" hold block disabled={!pass} onAct={() => void sign()}>{phase.kind === "refund-start" ? t("mw.ref.holdStart") : t("mw.ref.holdEnd")}</Key>
       <Key variant="quiet" onClick={() => setPhase({ k: "idle" })}>{t("mw.cancel")}</Key>
-    </div>
+    </section>
   );
 
   let body;
-  if (ownProblem) body = <Card title={t("mw.ref.h")}><p className="t-small"><ProblemText p={ownProblem} what="read" /></p></Card>;
-  else if (!own) body = <Card title={t("mw.ref.h")}><p className="t-small mw-dim">{t("mw.top.loading")}</p></Card>;
+  if (ownProblem) body = <p><ProblemText p={ownProblem} what="read" /></p>;
+  else if (!own) body = <p className="pw-help">{t("mw.top.loading")}</p>;
   else if (!own.ok && own.why === "none") {
     body = (
-      <Card title={t("mw.ref.noneT")}>
-        <div className="mw-form">
-          <p className="t-small">{done ? t("mw.ref.doneB") : t("mw.ref.noneB")}</p>
-          <Key size="sm" to={`/wallet/mainnet/reserve${denomQuery(denom)}`}>{t("mw.top.toReserve")}</Key>
-        </div>
-      </Card>
+      <section className="pw-none">
+        <h2>{t(done ? "mw.p3.ref.doneT" : "mw.ref.noneT")}</h2>
+        <p>{done ? t("mw.ref.doneB") : t("mw.ref.noneB")}</p>
+        <Key to={`/wallet/mainnet/reserve${denomQuery(denom)}`}>{t("mw.top.toReserve")}</Key>
+      </section>
     );
   } else if (!own.ok) {
     body = <OwnReserveRefusal own={own} />;
@@ -297,18 +299,19 @@ export function RefundScreen() {
     body = (
       <Gate vault={vault} state={state} unlocked why={t("mw.ref.unlockWhy")}>
         {openStart ? (
-          <Card title={t("mw.ref.progStart")}>
-            <div className="mw-form">
+          <section className="pw-sum">
+              <h2>{t("mw.ref.progStart")}</h2>
               <EntryProgress vault={vault} entry={openStart} tip={height} />
               {errorBox}
-              <p className="t-small mw-dim">{t("mw.ref.startOpen")}</p>
-            </div>
-          </Card>
-        ) : (
-        <Card title={t("mw.ref.startT")} aside={<Tag tone="ok">{t("mw.ref.active")}</Tag>}>
-          {phase.k === "review" && phase.kind === "refund-start" ? review : (
+              <p className="pw-help">{t("mw.ref.startOpen")}</p>
+          </section>
+        ) : phase.k === "review" && phase.kind === "refund-start" ? review : (
             <div className="mw-form">
-              <div className="mw-figure"><span className="label">{t("mw.res.collateral")}</span><b>{token ? <Amt raw={info.collateral} denom={denom} /> : <Erg nano={info.box.value} />}</b>{token && <span className="t-small mw-dim">{t("mw.dn.boxHolds", { erg: ergText(info.box.value) })}</span>}</div>
+              <section className="pw-sum">
+                <h2>{t("mw.p3.res.inside")}</h2>
+                <div className="pw-big">{token ? <Amt raw={info.collateral} denom={denom} /> : <Erg nano={info.box.value} />}</div>
+                {token && <p>{t("mw.dn.boxHolds", { erg: ergText(info.box.value) })}</p>}
+              </section>
               <Callout tone="alarm" title={t("mw.ref.warnT")}>
                 <ul className="mw-facts mw-facts-tight">
                   <li>{t("mw.ref.warn1")}</li>
@@ -321,33 +324,34 @@ export function RefundScreen() {
               <Switch checked={understood} onChange={setUnderstood} label={t("mw.ref.understoodT")} help={t("mw.ref.understoodB")} disabled={busy} />
               {errorBox}
               {otherOpen && <p className="t-small mw-dim">{t("mw.top.openEntry")}</p>}
-              <Key variant="primary" block disabled={busy || !understood || !!otherOpen} onClick={() => void guard(prepareStart)}>
+              <Key variant="primary" size="lg" block disabled={busy || !understood || !!otherOpen} onClick={() => void guard(prepareStart)}>
                 {busy ? t(`mw.top.working.${(phase as { step: string }).step}`) : t("mw.ref.prepareStart")}
               </Key>
-              <p className="t-small mw-dim">{t("mw.ref.prepareHint")}</p>
+              <p className="pw-help">{t("mw.p2.red.still")}</p>
             </div>
-          )}
-        </Card>
         )}
       </Gate>
     );
   } else {
     const run = (
-      <Card title={t("mw.ref.runT")} aside={<Tag tone={clock?.open ? "ok" : "metal"}>{clock?.open ? t("mw.ref.tagOpen") : t("mw.ref.tagWaiting")}</Tag>}>
-        {phase.k === "review" && phase.kind === "refund-end" ? review : (
-          <div className="mw-form">
-            <div className="mw-figure"><span className="label">{t("mw.ref.leftIn")}</span><b>{token ? <Amt raw={info.collateral} denom={denom} /> : <Erg nano={info.box.value} />}</b>{token && <span className="t-small mw-dim">{t("mw.dn.boxHolds", { erg: ergText(info.box.value) })}</span>}</div>
+      phase.k === "review" && phase.kind === "refund-end" ? review : (
+          <section className="pw-sum">
+            <h2>{t(clock?.open ? "mw.ref.tagOpen" : "mw.ref.tagWaiting")}</h2>
+            <div className="pw-big">{token ? <Amt raw={info.collateral} denom={denom} /> : <Erg nano={info.box.value} />}</div>
+            {token && <p>{t("mw.dn.boxHolds", { erg: ergText(info.box.value) })}</p>}
             <RefundFacts r7={info.refundHeight} tip={height} />
             {errorBox}
             {otherOpen && <p className="t-small mw-dim">{t("mw.top.openEntry")}</p>}
             {!otherOpen && stuck && <Callout tone="policy">{t("mw.ref.stuck")}</Callout>}
-            <Key variant="primary" block disabled={busy || !clock?.open || !!otherOpen} onClick={() => void guard(prepareEnd)}>
-              {busy ? t(`mw.top.working.${(phase as { step: string }).step}`) : t("mw.ref.prepareEnd")}
-            </Key>
-            <p className="t-small mw-dim">{clock?.open ? t("mw.ref.endHint") : t("mw.ref.endShut", { h: int(Number(info.refundHeight + BigInt(REFUND_PERIOD_BLOCKS))) })}</p>
-          </div>
-        )}
-      </Card>
+            {/* before its block there is nothing to press: the countdown says when */}
+            {clock?.open && (
+              <Key variant="primary" size="lg" block disabled={busy || !!otherOpen} onClick={() => void guard(prepareEnd)}>
+                {busy ? t(`mw.top.working.${(phase as { step: string }).step}`) : t("mw.ref.prepareEnd")}
+              </Key>
+            )}
+            <p className="pw-help">{clock?.open ? t("mw.ref.endHint") : t("mw.ref.endShut", { h: int(Number(info.refundHeight + BigInt(REFUND_PERIOD_BLOCKS))) })}</p>
+          </section>
+      )
     );
     // the countdown is for everyone; the key is needed only once the completion can be signed
     body = clock?.open ? <Gate vault={vault} state={state} unlocked why={t("mw.ref.unlockWhy")}>{run}</Gate> : run;
@@ -355,32 +359,34 @@ export function RefundScreen() {
 
   return (
     <Gate vault={vault} state={state}>
-      <div className="mw-grid">
-        <div className="mw-main">
-          <header className="mw-screen-h">
-            <BackLink to={`/wallet/mainnet/reserve${denomQuery(denom)}`}>{t("mw.nav.reserve")}</BackLink>
-            <h1 className="t-h2">{t("mw.ref.h")}</h1>
-            <p className="t-lede">{t("mw.ref.lede")}</p>
-            <DenomSwitch value={denom} onChange={(d) => { setDenom(d); setPhase({ k: "idle" }); setPass(""); setUnderstood(false); }} disabled={busy || phase.k === "review"} />
-            <FlowSteps at={phase.k === "sent" ? 2 : phase.k === "review" ? 1 : 0} notSent={phase.k === "sent" && !!phase.problem} />
-          </header>
-          {open.filter((e) => e.id !== openStart?.id).map((e) => <RefundProgress key={e.id} entry={e} />)}
-          {own?.ok && <OtherBoxesNote own={own} />}
-          {body}
-        </div>
-        <aside className="mw-side">
-          <Card title={t("mw.res.howT")}>
+      <Flow
+        back={<BackLink to={`/wallet/mainnet/reserve${denomQuery(denom)}`}>{t("mw.nav.reserve")}</BackLink>}
+        title={t("mw.ref.h")}
+        lede={phase.k === "review" ? undefined : t("mw.p3.ref.why")}
+        top={(
+          <>
+            {phase.k !== "review" && <DenomSwitch value={denom} onChange={(d) => { setDenom(d); setPhase({ k: "idle" }); setPass(""); setUnderstood(false); }} disabled={busy} />}
+            {phase.k === "sent" && phase.problem && <FlowSteps at={2} notSent={!!phase.problem} />}
+          </>
+        )}
+        side={(
+          <details className="pw-small">
+            <summary>{t("mw.res.howT")}</summary>
             <ul className="mw-facts">
               <li>{t("mw.ref.how1")}</li>
               <li>{t("mw.ref.how2")}</li>
               <li>{t("mw.ref.how3")}</li>
               <li>{t("mw.ref.how4")}</li>
+              <li>{t("mw.honest.b")}</li>
+              <li>{t("mw.ref.prepareHint")}</li>
             </ul>
-            <TimeHint k="refund" />
-          </Card>
-          <Callout tone="calm" title={t("mw.honest.t")}>{t("mw.honest.b")}</Callout>
-        </aside>
-      </div>
+          </details>
+        )}
+      >
+          {open.filter((e) => e.id !== openStart?.id).map((e) => <RefundProgress key={e.id} entry={e} />)}
+          {own?.ok && <OtherBoxesNote own={own} />}
+          {body}
+      </Flow>
     </Gate>
   );
 }
@@ -389,8 +395,9 @@ function RefundProgress({ entry }: { entry: JournalEntry }) {
   const t = useT();
   const { vault, height } = useMw();
   return (
-    <Card title={t(entry.kind === "refund-start" ? "mw.ref.progStart" : "mw.ref.progEnd")}>
+    <section className="pw-sum">
+      <h2>{t(entry.kind === "refund-start" ? "mw.ref.progStart" : "mw.ref.progEnd")}</h2>
       <EntryProgress vault={vault} entry={entry} tip={height} />
-    </Card>
+    </section>
   );
 }

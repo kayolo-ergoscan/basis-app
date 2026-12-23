@@ -1,0 +1,63 @@
+/* The front page: the town stands behind the first screen, the try-it slab is the one lit thing in it. */
+.fr h1 { font: 650 clamp(36px, 4.7vw, 62px)/1.04 var(--f-ui); letter-spacing: -.04em; text-wrap: balance; }
+.fr h1 span { display: inline-block; }
+.fr h2 { font: 620 clamp(22px, 2vw, 27px)/1.2 var(--f-ui); letter-spacing: -.02em; }
+.fr h3 { font: 620 18px/1.3 var(--f-ui); letter-spacing: -.01em; }
+.fr :is(p, li) { font: 400 16px/1.5 var(--f-ui); color: var(--ink-2); text-wrap: pretty; }
+.fr-hero { position: relative; isolation: isolate; overflow: clip; }
+.fr-hero-in { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); align-items: center; gap: clamp(32px, 6vw, 104px); min-height: min(820px, calc(100svh - 64px)); padding-top: 48px; padding-bottom: 230px; }
+.fr-town { position: absolute; inset: auto 0 0; height: 440px; z-index: -1; pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 45%); mask-image: linear-gradient(180deg, transparent, #000 45%); }
+.fr-town .night-scene { position: absolute; inset: 0; }
+.fr .fr-lead { margin-top: 20px; max-width: 33em; font-size: clamp(17px, 1.3vw, 19px); }
+.fr-doors { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.fr-doors .key { min-width: 190px; }
+.fr .fr-beta { display: flex; gap: 10px; margin-top: 20px; max-width: 34em; font-size: 14.5px; }
+.fr-beta svg { flex: none; margin-top: 3px; color: var(--metal-ink); }
+.fr-beta a { color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 3px; }
+
+.fr-try { padding: 22px 24px 24px; border-radius: 28px; text-align: center; background: var(--surface); box-shadow: inset 0 1px 0 var(--pane-hi), inset 0 0 0 1px var(--rule), 0 24px 60px -30px rgba(var(--shade), var(--shadow-a)); }
+.fr .fr-tag { font: 500 13px/1.3 var(--f-ui); color: var(--ink-3); }
+.fr-two { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 0 14px; }
+.fr-two span { flex: none; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; font: 650 20px/1 var(--f-ui); color: var(--ink); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--rule-2); }
+.fr-two span.alt { background: var(--metal-wash); color: var(--metal-ink); box-shadow: none; }
+.fr-two i { position: relative; flex: 1; height: 2px; background: var(--rule-2); }
+.fr-two b { position: absolute; top: -4px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--metal); opacity: 0; animation: fr-go .5s var(--ease-out) both; }
+@keyframes fr-go { 0% { left: 0; opacity: 1; } 80% { opacity: 1; } 100% { left: calc(100% - 10px); opacity: 0; } }
+.fr-names { display: flex; justify-content: space-between; margin-top: 8px; font: 600 14px/1.2 var(--f-ui); color: var(--ink-2); }
+.fr-names span { min-width: 80px; }
+.fr .fr-sum { margin-top: 10px; font: 600 22px/1.1 var(--f-ui); color: var(--ink-2); }
+.fr-sum b { font: 650 52px/1.05 var(--f-ui); letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--ink); }
+.fr .fr-sub { font-size: 14.5px; min-height: 3em; margin-top: 4px; }
+.fr-try dl { border-top: 1px solid var(--rule); }
+.fr-try dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--rule); font: 400 15px/1.3 var(--f-ui); color: var(--ink-2); }
+.fr-try dd { font-weight: 620; font-variant-numeric: tabular-nums; color: var(--ink); }
+.fr-keys { display: flex; gap: 8px; margin-top: 18px; }
+.fr-keys .key { flex: 1; min-width: 0; padding: 0 10px; }
+
+.fr-how { padding-top: 72px; }
+.fr-how ol { list-style: none; margin: 28px 0 0; padding: 0; counter-reset: s; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+.fr-how li { counter-increment: s; }
+.fr-how li::before { content: counter(s); width: 34px; height: 34px; margin-bottom: 14px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px var(--ink-3); font: 650 15px/1 var(--f-ui); color: var(--ink); }
+.fr-how li p { margin-top: 6px; }
+.fr-how small { display: block; margin-top: 8px; font: 500 14px/1.4 var(--f-ui); color: var(--ink-3); }
+.fr-fit { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; padding-top: 72px; padding-bottom: 88px; }
+.fr-fit ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.fr-fit li { padding: 14px 0; border-top: 1px solid var(--rule); }
+
+@media (max-width: 900px) {
+  .fr-hero-in { grid-template-columns: minmax(0, 1fr); gap: 40px; min-height: 0; padding-top: 32px; padding-bottom: 150px; }
+  .fr-town { height: 300px; }
+  .fr-try { width: 100%; max-width: 460px; }
+  .fr-how { padding-top: 48px; }
+  .fr-how ol, .fr-fit { grid-template-columns: 1fr; gap: 28px; }
+  .fr-how li { position: relative; padding-left: 50px; }
+  .fr-how li::before { position: absolute; left: 0; top: -4px; }
+  .fr-fit { gap: 40px; padding-top: 56px; padding-bottom: 56px; }
+}
+@media (max-width: 640px) {
+  .fr-doors { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 24px; }
+  .fr-doors .key { min-width: 0; padding: 0 8px; }
+  .fr-try { padding: 20px 18px; border-radius: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { .fr-two b { animation: none; } }

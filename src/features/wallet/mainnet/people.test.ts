@@ -187,6 +187,6 @@ describe("the new menu", () => {
   it("«More» holds every screen that is not in the bar", () => {
     const to = MORE.flatMap((g) => g.items.map((i) => i[0]));
     for (const s of ["reserve", "topup", "refund", "redeem", "fund", "withdraw", "activity", "settings"]) expect(to).toContain(`/wallet/mainnet/${s}`);
-    for (const s of ["/wallet", "/network", "/learn"]) expect(to).toContain(s);
+    for (const s of ["/help", "/about"]) expect(to).toContain(s);
   });
 });

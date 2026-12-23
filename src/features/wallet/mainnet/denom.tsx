@@ -8,7 +8,9 @@ import { useT } from "@/app/lang";
 import { Callout, Key, Num, Seg, units } from "@/ui";
 import { dpOfUnits, fragmentOf } from "@/mainnet/flows";
 import { RESERVE_TOKENS, WALLET_DENOMS, denomDecimals, denomOfSlug, denomSlug, denomSymbol, mergedTokens, p2pkTree, reserveTokenById, reserveTokenOf, tokenIdOf, tokenReserveAddress, type Denomination, type ReserveToken, type Token, type UnsignedTx } from "@/mainnet/tx";
+import { useMw } from "./ctx";
 import { R, useResource } from "./data";
+import { useInboxSeen } from "./useInbox";
 import { Erg, ergText } from "./ui";
 
 /** The screen's denomination from `?d=` (absent: ERG), and a setter that keeps the other parameters. An unknown `?d=`
@@ -84,9 +86,25 @@ export function DenomGuard({ children }: { children: ReactNode }) {
 /** `?d=…` for a link to another screen in this denomination ("" for ERG: ERG links stay what they were). */
 export const denomQuery = (d: Denomination, lead: "?" | "&" = "?"): string => (d === "erg" ? "" : `${lead}d=${denomSlug(d)}`);
 
-/** The three denominations as a switch. `disabled`: while something is being prepared or signed. */
+/** Whether this key has anything in a token: a deposit the tracker lists under it, a payment to it, an entry of its
+ *  journal, or tokens at its address. Only from what the wallet has read already: nothing is asked for this. */
+export function useHasTokens(): boolean {
+  const { me, entries } = useMw();
+  const listed = useResource(me ? R.reservesOf(me.pub) : null, { enabled: false }).value;
+  const seen = useInboxSeen(me?.pub ?? "");
+  const un = useResource(me ? R.unspent(me.address, me.tree) : null, { enabled: false }).value;
+  if (!me) return false;
+  return (listed ?? []).some((r) => r.owner === me.pub && r.token !== null) || seen.some((x) => x.denom !== "erg")
+    || entries.some((e) => e.pub === me.pub && entryDenom(e) !== "erg")
+    || (un?.boxes ?? []).some((b) => b.box.tokens.some((x) => reserveTokenById(x.tokenId)));
+}
+
+/** The three denominations as a switch: only for a key that has something in a token, or a link that names one (`?d=`).
+ *  Everybody else pays in ERG and is not asked. `disabled`: while something is being prepared or signed. */
 export function DenomSwitch({ value, onChange, disabled, note, send }: { value: Denomination; onChange: (d: Denomination) => void; disabled?: boolean; /** "Note in" (Receive, Redeem), not "Reserve in" */ note?: boolean; /** "Send" (Withdraw): what leaves the key, no reserve */ send?: boolean }) {
   const t = useT();
+  const has = useHasTokens();
+  if (!has && value === "erg") return null;
   return (
     <div className="mw-denoms">
       <span className="label">{t(send ? "mw.dn.labelSend" : note ? "mw.dn.labelNote" : "mw.dn.label")}</span>

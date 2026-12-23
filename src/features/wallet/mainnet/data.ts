@@ -157,12 +157,14 @@ export interface PollOptions {
   /** Ask once per block: when `height` differs from the height of the last answer. */
   height?: number | null;
   enabled?: boolean;
+  /** The priority of its first read: "user" for what the person waits for on this screen (the later ones are polls). */
+  first?: Priority;
 }
 
 export type View<T> = Snap<T> & { refresh: () => Promise<void> };
 
 /** Asks `res` now when it is due, or sets the timer for when it will be (returns what clears it). */
-function keepFresh(res: Resource<unknown>, everyMs: number | undefined, height: number | null | undefined, perBlock: boolean): (() => void) | undefined {
+function keepFresh(res: Resource<unknown>, everyMs: number | undefined, height: number | null | undefined, perBlock: boolean, first?: Priority): (() => void) | undefined {
   const s = res.getSnapshot();
   const now = Date.now();
   if (s.loading) return;
@@ -173,7 +175,7 @@ function keepFresh(res: Resource<unknown>, everyMs: number | undefined, height: 
   const blockDue = perBlock && height != null && s.height !== height;
   const neverRead = s.at === null && s.retryAt === null;
   const timeDue = everyMs != null && (s.at === null || now - s.at >= everyMs);
-  if (neverRead || blockDue || timeDue) { void res.load({ height }); return; }
+  if (neverRead || blockDue || timeDue) { void res.load(neverRead ? { height, priority: first } : { height }); return; }
   if (everyMs != null && s.at !== null) {
     const id = setTimeout(() => void res.load({ height }), s.at + everyMs - now);
     return () => clearTimeout(id);
@@ -206,8 +208,8 @@ export function useResource<T>(res: Resource<T> | null, o: PollOptions = {}): Vi
   const visible = useVisible();
   const enabled = (o.enabled ?? true) && !!res;
   const perBlock = o.height !== undefined;
-  const { everyMs, height } = o;
-  useEffect(() => (enabled && res && visible ? keepFresh(res as Resource<unknown>, everyMs, height, perBlock) : undefined), [enabled, res, visible, everyMs, height, perBlock, snap]);
+  const { everyMs, height, first } = o;
+  useEffect(() => (enabled && res && visible ? keepFresh(res as Resource<unknown>, everyMs, height, perBlock, first) : undefined), [enabled, res, visible, everyMs, height, perBlock, first, snap]);
   const refresh = useCallback(() => (res ? res.load({ priority: "user", height }) : Promise.resolve()), [res, height]);
   return useMemo(() => ({ ...snap, refresh }), [snap, refresh]);
 }
@@ -247,7 +249,13 @@ export const R = {
     }, tokenIdOf(denom));
   }),
   /** What stops a new T1 for a key (t1GateOf): the tracker's side, then the chain's. */
-  t1Gate: (pk: string, denom: Denomination = "erg") => resource(`t1-gate:${pk}${denomKey(denom)}`, (o) => t1GateOf(pk, o, net(), tokenIdOf(denom))),
+  t1Gate: (pk: string, denom: Denomination = "erg") => resource(`t1-gate:${pk}${denomKey(denom)}`, (o) => {
+    const n = net();
+    return t1GateOf(pk, o, {
+      box: n.box, txOutputs: n.txOutputs, reservesOnChain: n.reservesOnChain,
+      reservesOf: async (k, ko) => { const l = await n.reservesOf(k, ko); if (l.ok) R.reservesOf(k).put(l.value); return l; },
+    }, tokenIdOf(denom));
+  }),
   /** The key's reserves as the chain shows them (/v1): what top-up and refund act on. */
   reservesOnChain: (pk: string, denom: Denomination = "erg") => resource(`chain-reserves:${pk}${denomKey(denom)}`, (o) => net().reservesOnChain(pk, { ...o, denom })),
   /** The box that holds a reserve NFT now (/v1). */

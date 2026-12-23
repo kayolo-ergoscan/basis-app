@@ -287,6 +287,7 @@ a.mw-hrow:focus-visible { box-shadow: var(--focus-halo); }
 .mw-hrow-w > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mw-hrow-w b { font: 600 15.5px/1.3 var(--f-ui); color: var(--ink); }
 .mw-hrow-w span { font: 400 13px/1.35 var(--f-ui); color: var(--ink-3); }
+.mw-hrow-w > span { white-space: normal; }
 .mw-hrow-v { font: 600 15.5px/1.2 var(--f-ui); color: var(--ink); white-space: nowrap; text-align: right; }
 .mw-hrow-dot { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-2); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--rule-2); }
 @media (max-width: 760px) {
@@ -345,6 +346,7 @@ a.mw-hrow:focus-visible { box-shadow: var(--focus-halo); }
 .pw-sum .pw-help { font-size: 14px; color: var(--ink-3); }
 .pw-sum > .key { margin-top: 10px; }
 .pw-sum > .key.quiet { align-self: flex-start; margin-top: 2px; }
+.pw-check > .key.quiet { align-self: center; }
 .pw-sum .card { margin-top: 8px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .pw-sum .card > .card-h { display: none; }
 .pw-sum .card > .card-b { padding: 0; }
@@ -389,7 +391,7 @@ a.mw-hrow:focus-visible { box-shadow: var(--focus-halo); }
 .pw-qr p { margin: 0; font-size: 13px; color: var(--ink-3); }
 .pw-qr > b { font: 620 20px/1.2 var(--f-ui); color: var(--ink); }
 .pw-say { margin: 0; padding: 14px 16px; border-radius: 16px; background: var(--well); font: 400 15px/1.45 var(--f-ui); color: var(--ink-2); }
-.pw-small > summary { cursor: pointer; padding: 6px 0; border-radius: 6px; font: 600 14px/1.35 var(--f-ui); color: var(--ink-2); }
+.pw-small > summary { cursor: pointer; padding: 10px 0; border-radius: 6px; font: 600 14px/1.35 var(--f-ui); color: var(--ink-2); }
 .pw-small > p { margin: 4px 0 8px; font: 400 14px/1.5 var(--f-ui); color: var(--ink-3); }
 
 /* a person */
@@ -438,7 +440,9 @@ button.pw-row { width: 100%; border: 0; background: none; text-align: left; curs
 .mw-top.has-key .mw-nav { margin: 0; }
 .mw-top.has-key .mw-nav a svg { width: 16px; height: 16px; }
 @media (min-width: 900px) {
-  .pw-flow { grid-template-columns: minmax(0, 560px) minmax(0, 400px); gap: 72px; padding-top: 12px; }
+  .pw-flow { grid-template-columns: minmax(0, 600px) minmax(0, 400px); justify-content: center; gap: 72px; padding-top: 12px; }
+  /* nothing but the folded «how it works» beside the form: one column in the middle, it goes below */
+  .pw-flow:not(:has(> .pw-flow-s > section)) { grid-template-columns: minmax(0, 600px); gap: 34px; }
   .pw-home { grid-template-columns: 400px minmax(0, 1fr); gap: 64px; padding-top: 12px; }
   .pw-people { max-width: 760px; }
   .pw-recv { grid-template-columns: 420px minmax(0, 1fr); gap: 64px; padding-top: 12px; }
@@ -456,8 +460,38 @@ button.pw-row { width: 100%; border: 0; background: none; text-align: left; curs
   @supports selector(:has(*)) {
     body:has(.mw-nav) .tabbar { display: none; }
     .mw-top.has-key .mw-nav { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; width: auto; max-width: none; height: calc(84px + env(safe-area-inset-bottom) * .4); padding: 8px 10px 0; gap: 0; border-radius: 0; background: var(--bg); box-shadow: none; border-top: 1px solid var(--rule); align-items: start; }
-    .mw-top.has-key .mw-nav a { gap: 4px; min-height: 54px; padding: 6px 2px; justify-content: center; font-size: 11.5px; }
+    .mw-top.has-key .mw-nav a { gap: 4px; min-height: 54px; padding: 6px 2px; justify-content: center; font-size: 12px; }
     .mw-top.has-key .mw-nav a svg { width: 24px; height: 24px; }
   }
   @supports not selector(:has(*)) { .mw-top.has-key { flex-wrap: wrap; } .mw-top.has-key .mw-top-l { width: 100%; } }
 }
+
+/* stage 3: the rest of the wallet in the same view. The road of a newcomer, notes before money goes in, plain sections */
+.pw-track { display: grid; gap: 8px; margin-top: 6px; }
+.pw-track > p { margin: 0; font: 600 14px/1.3 var(--f-ui); color: var(--ink-3); }
+.pw-track ol { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; }
+.pw-track li { display: grid; gap: 6px; align-content: start; padding-top: 8px; border-top: 3px solid var(--rule-2); font: 500 14px/1.25 var(--f-ui); color: var(--ink-3); overflow-wrap: anywhere; }
+.pw-track li > span { display: none; }
+.pw-track li.done { border-color: var(--up); color: var(--ink-2); }
+.pw-track li.now { border-color: var(--metal); font-weight: 650; color: var(--ink); }
+.pw-flow ol.mw-facts { padding-left: 20px; list-style: decimal; }
+.pw-notes, .pw-before ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font: 400 15px/1.45 var(--f-ui); color: var(--ink-2); }
+.pw-before { display: grid; gap: 10px; padding: 18px 20px; border-radius: 20px; background: var(--well); }
+.pw-before li { position: relative; padding-left: 18px; }
+.pw-before li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 6px; height: 6px; border-radius: 3px; background: var(--metal); }
+.pw-flow .pw-before h2 { font-size: 16px; }
+.pw-plain p { margin: 0; text-wrap: pretty; }
+.pw-plain .mw-addr { font-size: 15px; line-height: 1.5; }
+.pw-plain .pw-qr .mw-qr { justify-self: center; }
+.pw-plain .pw-steps > section > .key.quiet { justify-self: start; }
+.pw-plain .mw-warn-list, .pw-plain .mw-facts { font-size: 15px; }
+.pw-plain .pw-small > :not(summary) { margin-top: 10px; }
+.pw-plain .mw-life { display: grid; gap: 8px; margin-top: 10px; }
+.pw-plain .mw-unlock { box-shadow: none; }
+.pw-folds { display: grid; gap: 4px; border-top: 1px solid var(--rule); padding-top: 14px; }
+.pw-folds .pw-small > summary { padding: 10px 0; font-size: 16px; }
+.mw-acts .mw-act-b { padding: 4px 0 18px 22px; }
+.mw-warn-more > summary { min-height: 40px; display: inline-flex; align-items: center; }
+/* on a phone the check and the receipt are not followed by the deposit once more */
+@media (max-width: 899px) { .pw-wide { display: none !important; } }
+.mw-page button.textlink { min-height: 40px; }

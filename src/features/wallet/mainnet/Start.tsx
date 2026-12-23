@@ -5,50 +5,23 @@
 // One key per browser: a key already here is never replaced (the vault refuses, and the screen says where a second
 // key goes).
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useT } from "@/app/lang";
-import { Callout, Card, Field, Hex, Icon, Key, KeySeal, Seg, Switch, Tag, TextInput, short, HouseLights, useHoldHeight } from "@/ui";
+import { Callout, Field, Icon, Key, KeySeal, Seg, Switch, Tag, TextInput, short, useHoldHeight } from "@/ui";
 import { SEED_MAX_INDEX, VAULT, checkPassphrase, normalizeMnemonic, parseBackup, type BackupExtras, type SeedKey, type SeedProblem } from "@/mainnet/vault";
 import { watchIssuer } from "@/mainnet/flows";
 import { useMw } from "./ctx";
 import { useWatchList } from "./data";
 import { findExpected, importSeedKey, listSeedKeys, type SeedFields } from "./seedflow";
-import { cx, useVaultError } from "./ui";
-import { BackupSteps, readFile } from "./gate";
+import { Flow, Track, cx, useVaultError } from "./ui";
+import { BackupFirst, WarnList, readFile } from "./gate";
 
-/** The four warnings of a mainnet key: small amounts, the key only here, browsers that forget, an experiment. */
-function WarnList() {
-  const t = useT();
-  return (
-    <ul className="mw-warn-list">
-      <li><Icon name="warn" size={16} />{t("mw.warn.small")}</li>
-      <li><Icon name="lock" size={16} />{t("mw.warn.key")}</li>
-      <li><Icon name="info" size={16} />{t("mw.warn.storage")}</li>
-      <li><Icon name="info" size={16} />{t("mw.warn.experimental")}</li>
-    </ul>
-  );
-}
+/** A key was made (or brought in) on this page a moment ago: the backup step follows at once, whichever address the
+ *  form was on (Page.tsx reads this for the wallet's index). */
+export const made = { now: false };
 
 /** Where «why not my Ergo wallet?» is answered (the sandbox start links the same FAQ answer). */
 export const WHY_NOT_ERGO_WALLET = "/learn/faq#q-nautilus";
-
-/** The title and the lede; before a key exists, why an ordinary Ergo wallet is not enough (and what it is still good
- *  for); the four warnings under them once a key exists (its backup step, the done screen). */
-function Hero({ warnings }: { warnings: boolean }) {
-  const t = useT();
-  return (
-    <div className="mw-hero">
-      <h1 className="t-h1 mw-hero-h">{t("mw.start.h1a")} <em>{t("mw.start.h1b")}</em></h1>
-      <p className="t-lede mw-hero-lede">{t("mw.start.lede")}</p>
-      {!warnings && (
-        <p className="mw-why">
-          {t("mw.start.why")} <Link className="textlink" to={WHY_NOT_ERGO_WALLET}>{t("mw.start.whyLink")}</Link> {t("mw.start.whyFund")}
-        </p>
-      )}
-      {warnings && <WarnList />}
-    </div>
-  );
-}
 
 /** Before a key exists the form comes first: one line says what matters, and the four warnings open under it. */
 function WarnLine() {
@@ -61,24 +34,6 @@ function WarnLine() {
         <WarnList />
       </details>
     </div>
-  );
-}
-
-/** The whole setup as a quest: five steps, one window each; this screen lights the first two (key, backup). */
-function QuestMap({ lit }: { lit: number }) {
-  const t = useT();
-  const steps = ["key", "backup", "fund", "reserve", "note"];
-  return (
-    <section className="mw-questmap" aria-labelledby="mw-questmap-h">
-      <HouseLights steps={steps.map((_, i) => i < lit)} now={lit < steps.length ? lit : undefined} size={64} />
-      <div>
-        <h2 className="label" id="mw-questmap-h"><b>{t("mw.home.quest.t")}</b></h2>
-        <p className="t-small mw-dim">{t("mw.start.quest.b")}</p>
-        <ol className="mw-questmap-l">
-          {steps.map((k, i) => <li key={k} className={i < lit ? "done" : i === lit ? "now" : undefined}>{t(`mw.home.c.${k}`)}</li>)}
-        </ol>
-      </div>
-    </section>
   );
 }
 
@@ -113,8 +68,9 @@ function NewPassphrase({ onSubmit, busy, label, extra, understand }: { onSubmit:
       <Field label={t("mw.pass.again")} error={mismatch ? t("mw.pass.mismatch") : undefined}>
         <TextInput type="password" autoComplete="new-password" value={p2} onChange={setP2} />
       </Field>
+      <WarnLine />
       <Switch checked={ok} onChange={setOk} label={understand ?? t("mw.start.understand")} />
-      <Key variant="primary" type="submit" block disabled={!ready}>{busy ? t("mw.start.deriving") : label}</Key>
+      <Key variant="primary" size="lg" type="submit" block disabled={!ready}>{busy ? t("mw.start.deriving") : label}</Key>
     </form>
   );
 }
@@ -128,11 +84,11 @@ function CreateKey() {
   const go = async (pass: string) => {
     setBusy(true);
     setErr(null);
-    try { await vault.create(pass); } catch (e) { setErr(verr(e)); } finally { setBusy(false); }
+    made.now = true;
+    try { await vault.create(pass); } catch (e) { made.now = false; setErr(verr(e)); } finally { setBusy(false); }
   };
   return (
     <>
-      <p className="t-body">{t("mw.start.createB")}</p>
       <NewPassphrase onSubmit={(p) => void go(p)} busy={busy} label={t("mw.start.create")} />
       {err && <Callout tone="alarm">{err}</Callout>}
     </>
@@ -185,7 +141,8 @@ function RestoreFile({ onExtras }: { onExtras: (x: BackupExtras) => void }) {
           <Field label={t("mw.pass.label")} error={err ?? undefined}>
             <TextInput type="password" autoComplete="current-password" value={pass} onChange={setPass} />
           </Field>
-          <Key variant="primary" type="submit" block disabled={!pass || busy}>{busy ? t("mw.start.deriving") : t("mw.start.restore")}</Key>
+          <WarnLine />
+          <Key variant="primary" size="lg" type="submit" block disabled={!pass || busy}>{busy ? t("mw.start.deriving") : t("mw.start.restore")}</Key>
         </>
       )}
       {!preview && err && <Callout tone="alarm">{err}</Callout>}
@@ -204,7 +161,8 @@ function ImportHex() {
   const go = async (pass: string) => {
     setBusy(true);
     setErr(null);
-    try { await vault.importHex(hex, pass); setHex(""); } catch (e) { setErr(verr(e)); } finally { setBusy(false); }
+    made.now = true;
+    try { await vault.importHex(hex, pass); setHex(""); } catch (e) { made.now = false; setErr(verr(e)); } finally { setBusy(false); }
   };
   // keys review P2-5: a text field masked by CSS, outside the passphrase form, marked for password managers to skip,
   // so none of them offers to save the raw key as a "password"
@@ -351,9 +309,11 @@ function ImportSeed() {
     if (!picked) return;
     setBusy("import");
     setErr(null);
+    made.now = true;
     try {
       const r = await importSeedKey(vault, fields, picked, pass);
       if (!r.ok) {
+        made.now = false;
         forget();
         setErr(t("mw.start.seed.changed"));
         return;
@@ -361,7 +321,7 @@ function ImportSeed() {
       // the key is in: the backup steps follow (this form goes away); nothing is kept
       forget();
       setExpected("");
-    } catch (e) { setErr(verr(e)); } finally { setBusy(null); }
+    } catch (e) { made.now = false; setErr(verr(e)); } finally { setBusy(null); }
   };
   const problemText = problem
     ? problem.reason === "word" ? t("mw.start.seed.word", { n: problem.at }) : problem.reason === "count" ? t("mw.start.seed.count", { n: problem.count }) : t(`mw.start.seed.${problem.reason}`)
@@ -450,7 +410,7 @@ function ImportSeed() {
 /** One key per browser: what to do for a second one (the vault never replaces a key). */
 export function OneKeyNote({ address }: { address: string }) {
   const t = useT();
-  return <Callout tone="info" title={t("mw.start.oneKeyT")}>{t("mw.start.oneKeyB", { addr: short(address, 8, 6) })}</Callout>;
+  return <p>{t("mw.start.oneKeyB", { addr: short(address, 8, 6) })}</p>;
 }
 
 function Damaged() {
@@ -469,26 +429,20 @@ function Damaged() {
   );
 }
 
+/** Ready: what the key can do now, the simplest first. */
 function Done() {
   const t = useT();
-  const { state } = useMw();
-  const key = state.key!;
   return (
-    <div className="mw-form">
-      <Callout tone="proof" title={t("mw.start.doneT")}>{t("mw.start.doneB")}</Callout>
-      <div className="mw-filecard">
-        <KeySeal pk={key.pub} size="sm" />
-        <div>
-          <div className="label">{t("mw.start.yourKey")}</div>
-          <Hex value={key.address} head={10} tail={6} copy />
-        </div>
-      </div>
-      <div className="mw-actions">
-        <Key variant="primary" to="/wallet/mainnet/fund" icon="in">{t("mw.start.next.fund")}</Key>
-        <Key to="/wallet/mainnet/receive" icon="request">{t("mw.start.next.receive")}</Key>
-        <Key to="/wallet/mainnet" icon="home">{t("mw.nav.home")}</Key>
-      </div>
-      <p className="t-small mw-dim">{t("mw.start.receiveOnly")}</p>
+    <div className="pw-steps">
+      <section>
+        <Key variant="primary" size="lg" block to="/wallet/mainnet/receive" icon="request">{t("mw.start.next.receive")}</Key>
+        <p className="pw-help">{t("mw.start.receiveOnly")}</p>
+      </section>
+      <section>
+        <Key size="lg" block to="/wallet/mainnet/fund" icon="in">{t("mw.p3.done.pay")}</Key>
+        <p className="pw-help">{t("mw.p3.done.payB")}</p>
+      </section>
+      <p><Link className="pw-link" to="/wallet/mainnet">{t("mw.p3.done.home")}</Link></p>
     </div>
   );
 }
@@ -508,29 +462,16 @@ export function StartScreen() {
   // back never moves what is below it (motion round; the forms themselves are as they were)
   const formRef = useRef<HTMLDivElement>(null);
   useHoldHeight(formRef, state.status, [mode, way]);
-  // a key made or brought in here without its backup goes straight to Home (on /setup too): the backup comes before
-  // anything can bring value to it, not now (gate.tsx). A key restored from its backup file stays here for its extras.
-  const was = useRef(state.status);
-  const [toHome, setToHome] = useState(false);
-  useEffect(() => {
-    const before = was.current;
-    was.current = state.status;
-    if (before === "none" && (state.status === "unlocked" || state.status === "locked") && !state.backedUp) setToHome(true);
-  }, [state.status, state.backedUp]);
+  // a key made here goes on to its backup, on this very screen (gate.tsx: nothing can bring value to it before that)
+  useEffect(() => { if (state.status !== "none" && state.status !== "loading") made.now = false; }, [state.status]);
   let body: ReactNode;
   if (state.status === "damaged") body = <Damaged />;
   else if (state.status === "none") {
     body = (
       <>
-        <WarnLine />
         <Seg ariaLabel={t("mw.start.modeAria")} value={mode} onChange={setMode}
           options={[{ value: "create", label: t("mw.start.tab.new") }, { value: "have", label: t("mw.start.tab.have") }]} />
-        {mode === "create" ? (
-          <>
-            <p className="t-small mw-dim mw-have-hint">{t("mw.start.haveHint")}</p>
-            <CreateKey />
-          </>
-        ) : (
+        {mode === "create" ? <CreateKey /> : (
           <>
             <Seg className="mw-ways" ariaLabel={t("mw.start.wayAria")} value={way} onChange={setWay}
               options={[{ value: "restore", label: t("mw.start.tab.restore") }, { value: "seed", label: t("mw.start.tab.seed") }, { value: "hex", label: t("mw.start.tab.hex") }]} />
@@ -539,33 +480,50 @@ export function StartScreen() {
         )}
       </>
     );
-  } else if (!state.backedUp) body = <BackupSteps />;
-  else body = <Done />;
-  const oneKey = (state.status === "locked" || state.status === "unlocked") && state.key ? <OneKeyNote address={state.key.address} /> : null;
+  } else if (!state.backedUp) {
+    return <BackupFirst later={<p><Link className="pw-link" to="/wallet/mainnet">{t("mw.p3.backup.later")}</Link></p>} />;
+  } else body = <Done />;
+  const has = (state.status === "locked" || state.status === "unlocked") && state.key;
   const shownExtras = extras && me && (extras.watchedIssuers?.length ?? 0) > 0 ? extras : null;
-  if (toHome) return <Navigate to="/wallet/mainnet" replace />;
   return (
-    <div className="mw-start">
-      <Hero warnings={state.status !== "none" && state.status !== "loading"} />
-      <QuestMap lit={state.status === "locked" || state.status === "unlocked" ? (state.backedUp ? 2 : 1) : 0} />
-      <Card className="mw-start-card">
-        <div className="mw-form" ref={formRef}>
-          {body}
-          {oneKey}
-          {shownExtras && me && (
-            <Callout tone="info" title={t("mw.start.extrasT", { n: shownExtras.watchedIssuers!.length })}>
-              <p>{t("mw.start.extrasB")}</p>
-              <ul className="mw-mini-list">
-                {shownExtras.watchedIssuers!.slice(0, 10).map((pk) => <li key={pk} className="mono t-small">{pk.slice(0, 10)}…{pk.slice(-6)} {shownExtras.contacts?.find((c) => c.pub === pk)?.name ?? ""}</li>)}
-              </ul>
-              <Key size="sm" onClick={() => {
-                updateWatch((l) => (shownExtras.watchedIssuers ?? []).reduce((acc, pk) => watchIssuer(acc, me.pub, pk, { name: shownExtras.contacts?.find((c) => c.pub === pk)?.name ?? null }), l));
-                setExtras(null);
-              }}>{t("mw.start.extrasAdd")}</Key>
-            </Callout>
-          )}
-        </div>
-      </Card>
-    </div>
+    <Flow
+      title={t(has ? "mw.start.doneT" : state.status === "damaged" ? "mw.start.damagedT" : "mw.start.h1")}
+      lede={has ? t("mw.start.doneB") : state.status === "damaged" ? undefined : t("mw.start.lede")}
+      top={state.status === "none" ? <Track road="get" at={0} /> : has ? <Track road="get" at={2} /> : null}
+      side={has ? (
+        <details className="pw-small">
+          <summary>{t("mw.start.oneKeyT")}</summary>
+          <OneKeyNote address={state.key!.address} />
+        </details>
+      ) : state.status === "none" ? (
+        <>
+          <section>
+            <h2>{t("mw.p3.start.whatT")}</h2>
+            <ul className="mw-facts">
+              <li>{t("mw.start.createB")}</li>
+              <li>{t("mw.start.why")} <Link className="pw-link" to={WHY_NOT_ERGO_WALLET}>{t("mw.start.whyLink")}</Link></li>
+              <li>{t("mw.start.whyFund")}</li>
+            </ul>
+          </section>
+          <p className="pw-help">{t("mw.p3.start.try")} <Link className="pw-link" to="/wallet">{t("mw.p3.start.tryGo")}</Link></p>
+        </>
+      ) : null}
+    >
+      <div className="mw-form" ref={formRef}>
+        {body}
+        {shownExtras && me && (
+          <Callout tone="info" title={t("mw.start.extrasT", { n: shownExtras.watchedIssuers!.length })}>
+            <p>{t("mw.start.extrasB")}</p>
+            <ul className="mw-mini-list">
+              {shownExtras.watchedIssuers!.slice(0, 10).map((pk) => <li key={pk} className="mono t-small">{pk.slice(0, 10)}…{pk.slice(-6)} {shownExtras.contacts?.find((c) => c.pub === pk)?.name ?? ""}</li>)}
+            </ul>
+            <Key size="sm" onClick={() => {
+              updateWatch((l) => (shownExtras.watchedIssuers ?? []).reduce((acc, pk) => watchIssuer(acc, me.pub, pk, { name: shownExtras.contacts?.find((c) => c.pub === pk)?.name ?? null }), l));
+              setExtras(null);
+            }}>{t("mw.start.extrasAdd")}</Key>
+          </Callout>
+        )}
+      </div>
+    </Flow>
   );
 }

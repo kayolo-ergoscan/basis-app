@@ -23,7 +23,7 @@ export default function Console() {
   return (
     <>
       <div className="container">
-        <PageHead eyebrow={t("tracker.eyebrow")} title={md(t("tracker.h1"))} lede={t("tracker.lede")} actions={<HeadActions mode="sim" />} />
+        <PageHead eyebrow={t("tracker.eyebrow")} title={md(t("tracker.h1"))} lede={t("tracker.lede")} actions={<HeadActions />} />
       </div>
       <TownGate>
         <ConsoleBody />

@@ -3,7 +3,7 @@
 // and wiping the key from this browser (with a confirmation; without a verified backup the key is gone for good).
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useT } from "@/app/lang";
-import { Callout, Card, Field, Hex, Key, KeySeal, Switch, TextInput, short } from "@/ui";
+import { Callout, Field, Hex, Key, KeySeal, Switch, TextInput, short } from "@/ui";
 import { bytesToHex } from "@/protocol/bytes";
 import { VAULT, isVaultError } from "@/mainnet/vault";
 import { watchExtras } from "@/mainnet/flows";
@@ -11,7 +11,7 @@ import { saveText } from "../lib/download";
 import { useMw } from "./ctx";
 import { forgetWatchList, useWatchList } from "./data";
 import { OneKeyNote } from "./Start";
-import { useVaultError } from "./ui";
+import { Flow, useVaultError } from "./ui";
 import { BackupSteps, Gate, Persistence } from "./gate";
 
 const HEX_SHOWN_MS = 60_000;
@@ -60,7 +60,6 @@ function ExportHex() {
     } catch (e) { setErr(isVaultError(e, "wrong-passphrase") ? t("mw.pay.passWrong") : verr(e)); }
   };
   return (
-    <Card title={t("mw.set.hexT")}>
       <div className="mw-form">
         <Callout tone="alarm" title={t("mw.set.hexWarnT")}>{t("mw.set.hexWarnB")}</Callout>
         {/* never read aloud (keys review P2-6): only the status line below is announced, without the key */}
@@ -84,7 +83,6 @@ function ExportHex() {
           </>
         )}
       </div>
-    </Card>
   );
 }
 
@@ -111,7 +109,6 @@ function Wipe() {
     } catch (x) { setErr(verr(x)); }
   };
   return (
-    <Card title={t("mw.set.wipeT")}>
       <form className="mw-form" onSubmit={go}>
         <p className="t-small">{state.backedUp ? t("mw.set.wipeB") : t("mw.set.wipeNoBackup")}</p>
         {openEntries > 0 && <Callout tone="alarm">{t("mw.set.wipeOpen", { n: openEntries })}</Callout>}
@@ -123,7 +120,6 @@ function Wipe() {
         <Key variant="danger" type="submit" disabled={!ready}>{t("mw.set.wipeGo")}</Key>
         {err && <Callout tone="alarm">{err}</Callout>}
       </form>
-    </Card>
   );
 }
 
@@ -144,64 +140,67 @@ export function SettingsScreen() {
   };
   return (
     <Gate vault={vault} state={state} backup={false}>
-      <div className="mw-grid">
-        <div className="mw-main">
-          <header className="mw-screen-h">
-            <h1 className="t-h2">{t("mw.set.h")}</h1>
-            <p className="t-lede">{t("mw.set.lede")}</p>
-          </header>
+      <Flow
+        title={t("mw.set.h")}
+        side={(
+          <section>
+            <h2>{t("mw.set.whereT")}</h2>
+            <ul className="mw-facts">
+              <li>{t("mw.warn.key")}</li>
+              <li>{t("mw.warn.storage")}</li>
+              {/* an imported key may have come from a seed phrase (its source says "hex" either way): those words hold it too */}
+              <li>{t("mw.set.noSeed")}{key?.source === "hex" && <> {t("mw.set.noSeedHex")}</>}</li>
+            </ul>
+            <Persistence />
+            {key && <details className="pw-small"><summary>{t("mw.start.oneKeyT")}</summary><OneKeyNote address={key.address} /></details>}
+          </section>
+        )}
+      >
+        <div className="pw-steps">
           {key && (
-            <Card title={t("mw.set.keyT")}>
-              <div className="mw-form">
-                <div className="mw-filecard">
-                  <KeySeal pk={key.pub} size="md" />
-                  <div>
-                    {/* before its backup is checked the key is shown short, nothing to copy (gate.tsx) */}
-                    <div className="label">{t("mw.fund.addr")}</div>
-                    {state.backedUp ? <Hex value={key.address} head={12} tail={8} copy /> : <div className="mono t-small">{short(key.address, 6, 4)}</div>}
-                    {state.backedUp && <div className="label">{t("mw.set.pub")}</div>}
-                    {state.backedUp && <Hex value={key.pub} head={12} tail={8} copy />}
-                  </div>
-                </div>
-                <p className="t-small mw-dim">{t("mw.set.made", { at: new Date(key.createdAt).toISOString().slice(0, 10), how: t(`mw.set.src.${key.source}`) })} · {key.backedUpAt ? t("mw.set.backedUp", { at: new Date(key.backedUpAt).toISOString().slice(0, 10) }) : t("mw.set.notBackedUp")}</p>
+            <section>
+              <h2>{t("mw.set.keyT")}</h2>
+              <div className="pw-chosen">
+                <KeySeal pk={key.pub} size="md" />
+                {/* before its backup is checked the key is shown short, nothing to copy (gate.tsx) */}
+                <div>{state.backedUp ? <Hex value={key.address} head={10} tail={6} copy /> : <span className="mono">{short(key.address, 6, 4)}</span>}
+                  <small>{t("mw.set.made", { at: new Date(key.createdAt).toISOString().slice(0, 10), how: t(`mw.set.src.${key.source}`) })}</small></div>
               </div>
-            </Card>
+              {state.backedUp && <details className="pw-small"><summary>{t("mw.set.pub")}</summary><Hex value={key.pub} head={12} tail={8} copy /></details>}
+            </section>
           )}
-          <Card title={t("mw.set.lockT")}>
-            <div className="mw-form">
-              <p className="t-small">{t("mw.set.lockB", { idle: VAULT.IDLE_LOCK_MS / 60_000, hidden: VAULT.HIDDEN_LOCK_MS / 60_000 })}</p>
-              {state.status === "unlocked" ? <Key icon="lock" onClick={() => vault.lock("manual")}>{t("mw.top.lock")}</Key> : <p className="t-small mw-dim">{t("mw.top.locked")}</p>}
-            </div>
-          </Card>
-          <Card title={t("mw.set.backupT")}>
-            <div className="mw-form">
-              {state.backedUp ? (
-                <>
-                  <p className="t-small">{t("mw.set.backupB")}</p>
-                  <Gate vault={vault} state={state} backup={false} unlocked why={t("mw.start.unlockForBackup")}>
-                    <Key icon="down" onClick={() => void backupAgain()}>{t("mw.set.backupGo")}</Key>
-                  </Gate>
-                  {msg && <p className="t-small">{msg}</p>}
-                  <Persistence />
-                </>
-              ) : (
-                // not checked yet: the backup step itself (download, load back, passphrase), as on the start
-                <BackupSteps />
-              )}
-            </div>
-          </Card>
-          <Gate vault={vault} state={state} backup={false} unlocked why={t("mw.set.hexUnlock")}>
-            <ExportHex />
-          </Gate>
-          <Wipe />
+          <section>
+            <h2>{t("mw.set.backupT")}</h2>
+            {state.backedUp ? (
+              <>
+                <p className="pw-help">{t("mw.set.backupB")}{key?.backedUpAt ? ` ${t("mw.p3.set.proven", { at: new Date(key.backedUpAt).toISOString().slice(0, 10) })}` : ""}</p>
+                <Gate vault={vault} state={state} backup={false} unlocked why={t("mw.start.unlockForBackup")}>
+                  <Key icon="down" onClick={() => void backupAgain()}>{t("mw.set.backupGo")}</Key>
+                </Gate>
+                {msg && <p role="status">{msg}</p>}
+              </>
+            ) : (
+              // not checked yet: the backup step itself (download, load back, passphrase), as on the start
+              <BackupSteps />
+            )}
+          </section>
+          <section>
+            <h2>{t("mw.set.lockT")}</h2>
+            <p className="pw-help">{t("mw.set.lockB", { idle: VAULT.IDLE_LOCK_MS / 60_000, hidden: VAULT.HIDDEN_LOCK_MS / 60_000 })}</p>
+            {state.status === "unlocked" ? <Key icon="lock" onClick={() => vault.lock("manual")}>{t("mw.top.lock")}</Key> : <p>{t("mw.top.locked")}</p>}
+          </section>
+          <section className="pw-folds">
+            <details className="pw-small">
+              <summary>{t("mw.set.hexT")}</summary>
+              <Gate vault={vault} state={state} backup={false} unlocked why={t("mw.set.hexUnlock")}><ExportHex /></Gate>
+            </details>
+            <details className="pw-small">
+              <summary>{t("mw.set.wipeT")}</summary>
+              <Wipe />
+            </details>
+          </section>
         </div>
-        <aside className="mw-side">
-          <Callout tone="policy" title={t("mw.set.whereT")}>{t("mw.warn.key")} {t("mw.warn.storage")}</Callout>
-          {/* an imported key may have come from a seed phrase (its source says "hex" either way): those words hold it too */}
-          <Callout tone="calm">{t("mw.set.noSeed")}{key?.source === "hex" && <> {t("mw.set.noSeedHex")}</>}</Callout>
-          {key && <OneKeyNote address={key.address} />}
-        </aside>
-      </div>
+      </Flow>
     </Gate>
   );
 }

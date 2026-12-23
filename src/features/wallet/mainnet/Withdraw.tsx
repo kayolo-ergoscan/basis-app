@@ -6,7 +6,7 @@
 // one back in the change, checked by checkTokenWithdraw (tx/tokenwithdraw) the same way before the hold.
 import { useMemo, useState } from "react";
 import { useT } from "@/app/lang";
-import { AmountInput, Callout, Card, Field, Key, TextInput, short } from "@/ui";
+import { AmountInput, Callout, Field, Key, TextInput, short } from "@/ui";
 import { MINER_FEE_NANOERG, checkTokenWithdraw, checkWithdraw, computeTxId, denomDecimals, denomSymbol, mergedTokens, reserveTokenById, tokenIdOf, type Denomination, type ErgoBox, type Token, type UnsignedTx } from "@/mainnet/tx";
 import { checkDestination, ergInput, isBroadcastLimit, maxTokenWithdraw, maxWithdraw, parseErg, parseUnits, planTokenWithdraw, planWithdraw, spendable, tokenWithdrawErgNeed, unitsInput } from "@/mainnet/flows";
 import { isVaultError } from "@/mainnet/vault";
@@ -14,7 +14,7 @@ import type { Problem } from "@/mainnet/net";
 import { useMw } from "./ctx";
 import { R, inFlightOf, net, useResource, useUnspent } from "./data";
 import { EntryProgress, signAndSend } from "./send";
-import { Erg, FlowSteps, ProblemText, TxReview, ergText, useVaultError } from "./ui";
+import { Erg, Flow, FlowSteps, ProblemText, TxReview, ergText, useVaultError } from "./ui";
 import { Gate } from "./gate";
 import { Amt, DenomSwitch, TokensAfter, amtText, entryAmtText, entryDenom, useDenom, useDenomPhase } from "./denom";
 
@@ -99,24 +99,39 @@ export function WithdrawScreen() {
 
   return (
     <Gate vault={vault} state={state}>
-      <div className="mw-grid">
-        <div className="mw-main">
-          <header className="mw-screen-h">
-            <h1 className="t-h2">{t("mw.wd.h")}</h1>
-            <p className="t-lede">{token ? t("mw.dn.wdLede", { sym: token.symbol }) : t("mw.wd.lede")}</p>
-            <DenomSwitch send value={denom} onChange={(d) => { setDenom(d); setAmountText(""); setPhase({ k: "edit" }); }} disabled={phase.k === "working" || phase.k === "review"} />
-            <FlowSteps at={phase.k === "done" || (phase.k === "error" && phase.signed) ? 2 : phase.k === "review" ? 1 : 0} notSent={phase.k === "error" && phase.signed} />
-          </header>
+      <Flow
+        title={phase.k === "review" ? t("mw.p3.wd.check") : t("mw.wd.h")}
+        lede={phase.k === "review" ? undefined : token ? t("mw.dn.wdLede", { sym: token.symbol }) : t("mw.p3.wd.why")}
+        top={phase.k === "review" ? null : (
+          <>
+            <DenomSwitch send value={denom} onChange={(d) => { setDenom(d); setAmountText(""); setPhase({ k: "edit" }); }} disabled={phase.k === "working"} />
+            {phase.k === "error" && phase.signed && <FlowSteps at={2} notSent />}
+          </>
+        )}
+        side={(
+          <>
+            <section><h2>{t("mw.p3.wd.notT")}</h2><p className="pw-help">{t("mw.wd.reserveNote")}</p></section>
+            {un.problem && <p className="pw-help"><ProblemText p={un.problem} what="read" /></p>}
+          </>
+        )}
+      >
           <Gate vault={vault} state={state} unlocked why={t("mw.wd.unlockWhy")}>
-            <Card title={token ? t("mw.dn.wdFormT", { sym: token.symbol }) : t("mw.wd.formT")}>
               {phase.k === "done" && current ? (
-                <div className="mw-form">
+                <section className="pw-sum" data-shown="">
+                  <h2>{t("mw.wd.progressT", { amount: entryAmtText(t, amountOfMeta(current.meta.amount), entryDenom(current)) })}</h2>
                   <EntryProgress vault={vault} entry={current} tip={height} />
                   <Key onClick={() => { setPhase({ k: "edit" }); setAmountText(""); }}>{t("mw.wd.another")}</Key>
-                </div>
+                </section>
               ) : phase.k === "review" ? (
-                <div className="mw-form">
-                  <TxReview tx={phase.tx} inputs={phase.inputs} signers={[me!.pub]} height={phase.tip + 1} txId={phase.txId}
+                <section className="pw-sum pw-check" data-shown="">
+                  <h2>{t("mw.p3.wd.sends")}</h2>
+                  <div className="pw-big"><Amt raw={phase.sent} denom={phase.denom} /></div>
+                  <div className="mw-dest">
+                    <span className="label">{t("mw.wd.destFull")}</span>
+                    <code className="mono mw-break">{phase.to}</code>
+                    <span className="t-small mw-dim">{t("mw.wd.destCheck")}</span>
+                  </div>
+                  <TxReview tx={phase.tx} inputs={phase.inputs} signers={[me!.pub]} height={phase.tip + 1} txId={phase.txId} more={[]}
                     rows={phase.denom === "erg" ? [
                       { label: t("mw.wd.rowTo"), sub: short(phase.to, 6, 6), value: <Erg nano={phase.sent} /> },
                       ...(phase.change > 0n ? [{ label: t("mw.res.rowChange"), value: <Erg nano={phase.change} /> }] : []),
@@ -131,17 +146,13 @@ export function WithdrawScreen() {
                       ? <Erg nano={phase.inputs.reduce((s, b) => s + b.value, 0n)} />
                       : <span><Erg nano={phase.inputs.reduce((s, b) => s + b.value, 0n)} /><TokensAfter tokens={mergedTokens(phase.inputs)} /></span> }} />
                   {phase.denom !== "erg" && <p className="t-small mw-dim">{t("mw.dn.wdLeaves", { tokens: amtText(phase.sent, phase.denom), erg: ergText(phase.ergValue + MINER_FEE_NANOERG) })}</p>}
-                  <div className="mw-dest">
-                    <span className="label">{t("mw.wd.destFull")}</span>
-                    <code className="mono mw-break">{phase.to}</code>
-                    <span className="t-small mw-dim">{t("mw.wd.destCheck")}</span>
-                  </div>
+                  <p className="pw-help">{t("mw.p3.final")}</p>
                   <Field label={t("mw.pay.passAgain")} help={t("mw.wd.passWhy")} error={passWrong ? t("mw.pay.passWrong") : undefined}>
                     <TextInput type="password" autoComplete="current-password" value={pass} onChange={(v) => { setPass(v); setPassWrong(false); }} />
                   </Field>
-                  <Key variant="primary" hold block disabled={!pass} onAct={() => void sign()}>{t("mw.wd.hold", { amount: amtText(phase.sent, phase.denom) })}</Key>
+                  <Key variant="primary" size="lg" hold block disabled={!pass} onAct={() => void sign()}>{t("mw.wd.hold", { amount: amtText(phase.sent, phase.denom) })}</Key>
                   <Key variant="quiet" onClick={() => setPhase({ k: "edit" })}>{t("mw.cancel")}</Key>
-                </div>
+                </section>
               ) : (
                 <div className="mw-form">
                   <Field label={t("mw.wd.to")} help={t("mw.wd.toHelp")} error={destErr ? t(`mw.wd.to.${destErr}`) : undefined}>
@@ -162,28 +173,17 @@ export function WithdrawScreen() {
                       {phase.rule && <span className="mw-reason">{t("mw.rule")} <code>{phase.rule}</code></span>}
                     </Callout>
                   )}
-                  <Key variant="primary" block disabled={phase.k === "working" || !dest?.ok || !!destErr || amount === null || amount <= 0n} onClick={() => void guard(review)}>
+                  {token && <p className="pw-help">{t("mw.dn.wdFreeB", { sym: token.symbol, erg: ergText(ergAtKey), need: ergText(tokenWithdrawErgNeed()) })}</p>}
+                  <Key variant="primary" size="lg" block disabled={phase.k === "working" || !dest?.ok || !!destErr || amount === null || amount <= 0n} onClick={() => void guard(review)}>
                     {phase.k === "working" ? t("mw.wd.working") : t("mw.wd.review")}
                   </Key>
                 </div>
               )}
-            </Card>
           </Gate>
           {recent.filter((e) => e.id !== (phase.k === "done" ? phase.id : "")).map((e) => (
-            <Card key={e.id} title={t("mw.wd.progressT", { amount: entryAmtText(t, amountOfMeta(e.meta.amount), entryDenom(e)) })}>
-              <EntryProgress vault={vault} entry={e} tip={height} />
-            </Card>
+            <section key={e.id} className="pw-sum"><h2>{t("mw.wd.progressT", { amount: entryAmtText(t, amountOfMeta(e.meta.amount), entryDenom(e)) })}</h2><EntryProgress vault={vault} entry={e} tip={height} /></section>
           ))}
-        </div>
-        <aside className="mw-side">
-          <Card title={t("mw.wd.freeT")}>
-            <div className="mw-figure"><span className="label">{t("mw.wd.free")}</span><b>{token ? <Amt raw={max} denom={denom} /> : <Erg nano={max} />}</b></div>
-            <p className="t-small mw-dim">{token ? t("mw.dn.wdFreeB", { sym: token.symbol, erg: ergText(ergAtKey), need: ergText(tokenWithdrawErgNeed()) }) : t("mw.wd.freeB")}</p>
-            {un.problem && <p className="t-small"><ProblemText p={un.problem} what="read" /></p>}
-          </Card>
-          <Callout tone="calm">{t("mw.wd.reserveNote")}</Callout>
-        </aside>
-      </div>
+      </Flow>
     </Gate>
   );
 }

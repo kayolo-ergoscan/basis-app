@@ -18,7 +18,6 @@ const en = {
   "app.brand.sub": "unofficial · ErgoScan",
   "app.openWallet": "Wallet (beta)",
   "app.skip": "Skip to content",
-  "app.menu": "Menu",
   "app.qc.aria": "Search, theme and language",
   "app.qc.toLight": "Switch to the light theme",
   "app.qc.toDark": "Switch to the dark theme",
@@ -51,23 +50,10 @@ const en = {
   "app.banner": "Unofficial site by ErgoScan, not by Better Money Labs. Basis is an experiment: small amounts only on Ergo mainnet.",
   "app.banner.close": "Hide this notice",
 
-  "app.footer.line": "An independent interface to the Basis protocol.",
-  "app.footer.prelaunch": "ErgoScan's Basis tracker runs on mainnet (beta); the sandbox uses play money.",
-  "app.footer.sources": "Sources",
-  "app.footer.code": "Basis tracker and contracts",
+  "app.footer.line": "An independent site by ErgoScan. The Basis protocol was invented by Alexander Chepurnoy (Better Money Labs); they do not run this site.",
+  "app.footer.aria": "About the site",
   "app.footer.chat": "Community chat",
-  "app.footer.explorer": "Ergo explorer",
-  "app.footer.unofficial": "unofficial · ErgoScan",
-  "app.footer.kit": "UI kit",
-  "app.footer.keys": "Keyboard shortcuts",
-  // site-simple: our code in the footer (this site, ErgoScan's tracker)
-  "app.footer.ours": "Our code",
-  "app.footer.app": "Site",
-  "app.footer.tracker": "Tracker",
-  "app.footer.dev": "For developers",
   // circle: the developer circle in the «Our code» column (a short word, its full name in the link's title)
-  "app.footer.circle": "Circle",
-  "app.footer.circleTitle": "Developer circle: who accepts notes for their work",
 
   "app.tape.waiting": "Waiting for the next commitment",
 
@@ -142,7 +128,6 @@ const ru: Partial<typeof en> = {
   "app.brand.sub": "неофициально · ErgoScan",
   "app.openWallet": "Кошелёк (бета)",
   "app.skip": "К содержанию",
-  "app.menu": "Меню",
   "app.qc.aria": "Поиск, тема и язык",
   "app.qc.toLight": "Включить светлую тему",
   "app.qc.toDark": "Включить тёмную тему",
@@ -175,23 +160,11 @@ const ru: Partial<typeof en> = {
   "app.banner": "Неофициальный сайт от ErgoScan, не от Better Money Labs. Basis — эксперимент: в основной сети Ergo только небольшие суммы.",
   "app.banner.close": "Скрыть это уведомление",
 
-  "app.footer.line": "Независимый интерфейс к протоколу Basis.",
-  "app.footer.prelaunch": "Трекер ErgoScan для Basis работает в основной сети (бета); в песочнице игровые деньги.",
-  "app.footer.sources": "Источники",
-  "app.footer.code": "Трекер и контракты Basis",
+  "app.footer.line": "Независимый сайт ErgoScan. Протокол Basis придумал Александр Чепурной (Better Money Labs), этот сайт делают не они.",
+  "app.footer.aria": "О сайте",
   "app.footer.chat": "Чат сообщества",
-  "app.footer.explorer": "Обозреватель Ergo",
-  "app.footer.unofficial": "неофициально · ErgoScan",
-  "app.footer.kit": "UI\u2011кит",
-  "app.footer.keys": "Горячие клавиши",
   // site-simple: наш код в подвале
-  "app.footer.ours": "Наш код",
-  "app.footer.app": "Сайт",
-  "app.footer.tracker": "Трекер",
-  "app.footer.dev": "Разработчикам",
   // circle: круг разработчиков в колонке «Наш код» (короткое слово, полное название в подсказке ссылки)
-  "app.footer.circle": "Круг",
-  "app.footer.circleTitle": "Круг разработчиков: кто принимает расписки за свою работу",
 
   "app.tape.waiting": "Ждём следующую фиксацию",
 

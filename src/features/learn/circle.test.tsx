@@ -1,7 +1,7 @@
 // The developer circle (/learn/circle): empty, it invites (a dashed "your entry here", «Be the first», the three steps
 // with the wallet's button and the pull request) and links no payment; with entries, each card's key opens that
 // entry's request link, the other currencies sit beside it, and the reviewer's check names its day and the README.
-// The Learn index, the developer page and the footer link the page.
+// The Learn index, the developer page and /about link the page.
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import "./Page"; // the page module merges the lazy strings, typeset as on the s
 import CirclePage from "./pages/CirclePage";
 import DevPage from "./pages/DevPage";
 import indexSrc from "./pages/IndexPage.tsx?raw";
-import chromeSrc from "@/app/chrome.tsx?raw";
+import aboutSrc from "@/features/about/Page.tsx?raw";
 import route from "./route";
 
 // the list the page renders: empty (as shipped) or the sample entries below (test data, never shipped)
@@ -137,10 +137,9 @@ for (const lang of ["en", "ru"] as const) {
 }
 
 describe("links to the circle", () => {
-  it("the Learn index and the footer's «Our code» column link it; ⌘K finds it", () => {
+  it("the Learn index and «How it works» link it; ⌘K finds it", () => {
     expect(indexSrc).toContain('to="/learn/circle"');
-    const ours = chromeSrc.slice(chromeSrc.indexOf('t("app.footer.ours")'));
-    expect(ours.slice(0, ours.indexOf("</div>"))).toContain('to="/learn/circle"');
+    expect(aboutSrc).toContain('["circle", "/learn/circle"]');
     const cmd = route.commands?.find((c) => c.id === "learn.circle");
     expect(cmd?.to).toBe("/learn/circle");
     expect(cmd?.keywords).toMatch(/круг/);

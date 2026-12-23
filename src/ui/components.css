@@ -432,7 +432,7 @@ img.note-art { object-fit: fill; }
 
 /* ============ kit: switch, tabs, seg as real controls ============ */
 button.switch { border: 0; padding: 0; cursor: pointer; }
-.switch-row { display: flex; gap: 12px; align-items: center; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
+.switch-row { display: flex; gap: 12px; align-items: center; text-align: left; background: none; border: 0; padding: 0; min-height: 40px; cursor: pointer; color: inherit; }
 .switch-row .t-h4 { font-size: 14.5px; }
 .tabs.block { display: flex; }
 .tabs.block button { flex: 1; }

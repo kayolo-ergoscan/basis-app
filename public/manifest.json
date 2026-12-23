@@ -1,7 +1,7 @@
 {
   "name": "Basis",
   "short_name": "Basis",
-  "description": "Offchain IOU notes on Ergo: sandbox, wallet and network view.",
+  "description": "A wallet for many small payments on Ergo. Beta.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

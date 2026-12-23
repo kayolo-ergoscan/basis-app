@@ -1,16 +1,16 @@
 // Shared pieces of the mainnet wallet screens: amounts, problems in plain words, the unlock card,
 // step ladders and the transaction review (TxLens over the real transaction).
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useT, type TFn } from "@/app/lang";
 import { explorer } from "@/chain/links";
-import { Callout, Card, CopyButton, CoverageTag, Field, FlowTrail, Hex, HouseLights, Icon, Key, Lamp, Ledger, Num, Tag, TextInput, units, type LampState, type LedgerRow } from "@/ui";
+import { Callout, Card, CopyButton, CoverageTag, Field, FlowTrail, Hex, HouseLights, Icon, Key, Lamp, Ledger, Num, short, Tag, TextInput, units, type LampState, type LedgerRow } from "@/ui";
 import { TxLens } from "@/viz";
 import { dpOf, dpOfUnits, reserveTag, type OwnReserve } from "@/mainnet/flows";
 import type { TrackedReserve } from "@/chain/ours";
 import { isVaultError, type MainnetVault, type VaultState } from "@/mainnet/vault";
 import type { Problem } from "@/mainnet/net";
-import { reserveTokenOf, simTxOf, type ErgoBox, type UnsignedTx } from "@/mainnet/tx";
+import { p2pkAddress, reserveTokenOf, simTxOf, type ErgoBox, type UnsignedTx } from "@/mainnet/tx";
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
 
@@ -156,6 +156,42 @@ export function Steps({ items, label, house }: { items: StepItem[]; label: strin
   );
 }
 
+/** The newcomer's path: two short roads, one for receiving and one for paying, never both at once. `at`: the step of this
+ *  screen; the ones before it are done, the last one is where the road leads. */
+export function Track({ road: r, at }: { road: "get" | "pay"; at: number }) {
+  const t = useT();
+  // «I want to pay» on the front page opens Pay: the first steps are the same, the third is the deposit
+  const { pathname } = useLocation();
+  const road = r === "get" && /\/pay\/?$/.test(pathname) ? "new" : r;
+  return (
+    <div className="pw-track">
+      <p>{t(`mw.p3.track.${road}`)}</p>
+      <ol>
+        {[0, 1, 2].map((i) => <li key={i} className={i < at ? "done" : i === at ? "now" : undefined} aria-current={i === at ? "step" : undefined}><span aria-hidden="true">{i < at ? "✓" : i + 1}</span>{t(`mw.p3.track.${road}${i}`)}</li>)}
+      </ol>
+    </div>
+  );
+}
+
+/** One screen of the wallet: the question in the heading, the answer under it; what may be read later stands beside it on
+ *  a wide screen and below it on a phone. */
+export function Flow({ title, lede, back, top, side, children }: { title: ReactNode; lede?: ReactNode; back?: ReactNode; top?: ReactNode; side?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="pw-flow pw-plain">
+      <div className="pw-flow-m">
+        <header className="pw-head">
+          {back}
+          <h1>{title}</h1>
+          {lede && <p>{lede}</p>}
+          {top}
+        </header>
+        {children}
+      </div>
+      {side && <aside className="pw-flow-s">{side}</aside>}
+    </div>
+  );
+}
+
 /** Where an action stands: fill in → check and sign → sent. One decision per screen: the form, then the review with
  *  every warning and the signing key, then the result. Words only; the screens themselves decide what is shown.
  *  `notSent`: signed, but sending failed — the last step reads «Not sent» in the alarm colour, never «Sent». */
@@ -213,16 +249,17 @@ export function UnlockCard({ vault, state, why }: { vault: MainnetVault; state: 
 // ─── review ─────────────────────────────────────────────────────────────────────────────────────
 
 /** The real transaction before the hold: the arithmetic, the id, and TxLens over exactly these bytes. */
-export function TxReview({ tx, inputs, dataInputs = [], signers, height, rows, sum, txId, extra }: {
+export function TxReview({ tx, inputs, dataInputs = [], signers, height, rows, sum, txId, extra, more }: {
   tx: UnsignedTx; inputs: readonly ErgoBox[]; dataInputs?: readonly ErgoBox[]; signers: string[]; height: number;
   rows: LedgerRow[]; sum?: LedgerRow; txId: string; extra?: ReactNode;
+  /** The arithmetic stays in sight, everything else is under «Details» (with these rows first: ids and boxes). */
+  more?: LedgerRow[];
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const sim = open ? simTxOf({ tx, inputs, dataInputs, signers, height }) : null;
-  return (
-    <div className="mw-review">
-      <Ledger rows={rows} sum={sum} caption={t("mw.review.caption")} />
+  const rest = (
+    <>
       <div className="mw-txid">
         <span className="label">{t("mw.review.txid")}</span>
         <Hex value={txId} head={10} tail={8} copy />
@@ -233,6 +270,20 @@ export function TxReview({ tx, inputs, dataInputs = [], signers, height, rows, s
         {open ? t("mw.review.hideTx") : t("mw.review.showTx")}
       </button>
       {open && (sim ? <TxLens tx={sim} title={t("mw.review.lens")} /> : <p className="t-small mw-dim">{t("mw.review.noLens")}</p>)}
+    </>
+  );
+  return (
+    <div className="mw-review">
+      <Ledger rows={rows} sum={sum} caption={t("mw.review.caption")} />
+      {more ? (
+        <details className="pw-small">
+          <summary>{t("mw.p2.red.details")}</summary>
+          <div className="mw-review">
+            {more.length > 0 && <Ledger rows={more} caption={t("mw.p2.red.details")} />}
+            {rest}
+          </div>
+        </details>
+      ) : rest}
     </div>
   );
 }
@@ -250,7 +301,7 @@ export function TimeHint({ k }: { k: "deposit" | "t1" | "note" | "redeem" | "ref
 
 export function BackLink({ to = "/wallet/mainnet", children }: { to?: string; children?: ReactNode }) {
   const t = useT();
-  return <Link className="mw-back textlink t-small" to={to}>← {children ?? t("mw.nav.home")}</Link>;
+  return <Link className="pw-back" to={to}><Icon name="left" size={16} />{children ?? t("mw.nav.home")}</Link>;
 }
 
 /** Why the wallet does not act on "your reserve" (review 2: never a planted box), in words; the boxes when listed. */
@@ -292,4 +343,14 @@ function BoxList({ boxes }: { boxes: readonly { box: { boxId: string; tokens: re
 export function trustText(t: ReturnType<typeof useT>, own: Exclude<OwnReserve, { ok: true }>): string {
   if (own.why === "none") return t("mw.top.noOwn");
   return t(`mw.trust.${own.why}`, own.why === "mismatch" ? { nft: `${own.nft.slice(0, 8)}…` } : undefined);
+}
+
+/** A person without a name: the short Ergo address of the key, the one they know themselves by (never the raw key). */
+export const personLabel = (pk: string): string => { try { return short(p2pkAddress(pk), 6, 4); } catch { return short(pk, 6, 4); } };
+
+/** The last answer about a sent transaction: a server's sentence is quoted, a bare code word («network», «timeout») is said in words. */
+export function LastAnswer({ error }: { error: string }) {
+  const t = useT();
+  if (error === "network" || error === "timeout") return <p className="t-small mw-dim">{t(`mw.err.${error}`)}</p>;
+  return <p className="t-small mw-dim">{t("mw.track.lastError")} <q>{error}</q></p>;
 }

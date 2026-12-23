@@ -11,7 +11,7 @@ import { OUR_TRACKER, parseKeyStatus, parseReserves, type OurView } from "@/chai
 import { ratioPct } from "@/ui";
 import { OurReserves } from "@/features/network/Ours";
 import networkStrings from "@/features/network/strings";
-import { KeyResult, Reserves } from "./Mainnet";
+import { KeyResult, promises, Reserves, TrackerAnswer, Vessel } from "./Mainnet";
 import strings from "./strings";
 
 const TEST = OUR_TRACKER.testReserveOwner;
@@ -55,7 +55,7 @@ describe("reserves tables: the tracker's debt and coverage", () => {
       expect(out).toContain(">0.55 ERG<");
       expect(out).toContain(">0.15 ERG<");
       expect(out).toContain(COVER);
-      expect(out).toContain("Coverage");
+      expect(out).toMatch(/Covered|Coverage/);
       expect(out).not.toContain("from notes");
       expect(out).not.toContain("stays 0");
     }
@@ -94,5 +94,54 @@ describe("key lookup: debt and coverage per denomination", () => {
     expect(out).toContain('<span class="dim">—</span>');
     expect(out).not.toContain("no debt");
     expect(out).not.toContain("%");
+  });
+});
+
+describe("the answer for everybody", () => {
+  const full = (o: Partial<OurView>, list: unknown[] | null = [reserve({ total_debt: "150000000" })]): OurView =>
+    ({ ...viewOf(list ?? []), ...(list ? {} : { reserves: null }), events: [], age: 7, height: 1923300, cached: false, backoffUntil: null, error: null, ...o }) as unknown as OurView;
+
+  it("adds up ERG only and counts the deposits with more promised than they hold", () => {
+    const p = promises(viewOf([
+      reserve({ total_debt: "150000000" }),
+      reserve({ box_id: "aa".repeat(32), collateral_amount: "700000000", total_debt: "800000000" }),
+      reserve({ box_id: "bb".repeat(32), collateral_amount: "5000", total_debt: "10", reserve_token_id: "cc".repeat(32) }),
+    ]).reserves)!;
+    expect(p).toEqual({ count: 3, tokens: 1, held: 1_250_000_000n, owed: 950_000_000n, short: 1 });
+    expect(promises(null)).toBeNull();
+  });
+
+  it("works: the state, the last write and both sums", () => {
+    const out = html(<TrackerAnswer v={full({})} />) + html(<Vessel v={full({})} />);
+    for (const x of ["The tracker is working", "min ago", ">0.55</b> ERG", ">0.15</b> ERG", "1 deposit."]) expect(out).toContain(x);
+    expect(out).not.toContain("more promised");
+  });
+
+  it("silent before any answer: says so in words, no zero and no sum", () => {
+    const v = full({ status: "unreachable", answeredAt: null, age: null, height: null, error: { kind: "timeout", message: "" } } as Partial<OurView>, null);
+    const out = html(<TrackerAnswer v={v} />) + html(<Vessel v={v} />);
+    expect(out).toContain("The tracker is not answering");
+    expect(out.match(/Not known now/g)).toHaveLength(3);
+    expect(out).not.toMatch(/\b0(\.0+)?<|\b0 ERG/);
+  });
+
+  it("silent after an answer: the old sums are called old", () => {
+    expect(html(<Vessel v={full({ status: "unreachable", reservesAt: Date.now() - 600_000 })} />)).toContain("from an earlier answer");
+  });
+
+  it("a deposit with more promised than it holds is named", () => {
+    expect(html(<Vessel v={full({}, [reserve({ total_debt: "600000000" })])} />)).toContain("more promised than it holds");
+  });
+
+  it("one language and the wallet's words: no English in Russian, none of the contract's terms in either", () => {
+    const own = (d: Record<string, string>) => Object.entries(d).filter(([k]) => /^tracker\.[ms]\./.test(k));
+    for (const [k, s] of own(strings.ru as Record<string, string>)) {
+      expect([k, s.replace(/\{\w+\}/g, "").match(/[A-Za-z][A-Za-z-]+/g)?.filter((w) => !["Ergo", "ErgoScan", "Basis", "ERG", "NFT", "API", "hex", "PK"].includes(w.replace(/-$/, ""))) ?? []]).toEqual([k, []]);
+      expect([k, /расписк|резерв|эмитент|погаш|дайджест|фиксаци/iu.test(s)]).toEqual([k, false]);
+    }
+    for (const [k, s] of own(strings.en as Record<string, string>)) {
+      expect([k, /[а-яё]/iu.test(s)]).toEqual([k, false]);
+      expect([k, /\b(notes?|reserves?|issuers?|redeem\w*|redemptions?|digest|commits?)\b/i.test(s)]).toEqual([k, false]);
+    }
   });
 });

@@ -1,0 +1,25 @@
+/* The calm pages (/help, /about): one narrow column, headings, lines. */
+.calm { max-width: 720px; padding-top: clamp(28px, 5vw, 64px); padding-bottom: 72px; }
+.calm h1 { font: 650 clamp(28px, 3.4vw, 40px)/1.12 var(--f-ui); letter-spacing: -.028em; }
+.calm h2 { font: 620 20px/1.25 var(--f-ui); letter-spacing: -.015em; margin-bottom: 8px; }
+.calm section { margin-top: 40px; scroll-margin-top: 80px; }
+.calm p { font: 400 16px/1.55 var(--f-ui); color: var(--ink-2); text-wrap: pretty; }
+.calm > p { margin-top: 12px; }
+.calm details { border-bottom: 1px solid var(--rule); scroll-margin-top: 80px; }
+.calm summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 56px; padding: 12px 0; list-style: none; font: 600 16.5px/1.35 var(--f-ui); color: var(--ink); }
+.calm summary::-webkit-details-marker { display: none; }
+.calm summary::after { content: ''; flex: none; width: 8px; height: 8px; margin: -4px 6px 0 0; border: solid var(--ink-3); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.calm details[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+.calm details > p { padding: 0 32px 16px 0; }
+.calm :is(.calm-go, .calm-links a) { font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule-2); text-underline-offset: 4px; }
+.calm :is(.calm-go, .calm-links a):hover { text-decoration-color: currentColor; }
+.calm-links { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.calm-links a { padding: 8px 0; }
+.calm-list { display: grid; }
+.calm-list :is(a, button) { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 0; background: none; border: 0; border-bottom: 1px solid var(--rule); text-align: left; cursor: pointer; color: var(--ink); text-decoration: none; }
+.calm-list span { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.calm-list b { font: 600 16.5px/1.3 var(--f-ui); }
+.calm-list small { font: 400 14.5px/1.45 var(--f-ui); color: var(--ink-2); text-wrap: pretty; }
+.calm-list svg { flex: none; color: var(--ink-3); }
+.calm-list :is(a, button):hover svg { color: var(--ink); }
+.calm :is(a, button, summary):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 8px; }

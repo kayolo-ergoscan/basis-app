@@ -27,7 +27,7 @@ import { localProblem, type Problem } from "@/mainnet/net";
 import { QrCode } from "../lib/qr";
 import { useMw } from "./ctx";
 import { R, net, ownReserveNow, useResource, useWatchList } from "./data";
-import { FlowSteps, ProblemText, Steps, TimeHint, useVaultError } from "./ui";
+import { FlowSteps, ProblemText, Steps, TimeHint, useVaultError, personLabel } from "./ui";
 import { Gate } from "./gate";
 import { Amt, DenomSwitch, UNKNOWN_DENOM, amtText, denomQuery, entryAmtText, entryDenom, useDenom, useDenomPhase } from "./denom";
 import { ReceiptHandoff, RequestCard, RequestWelcome, useKeepRequest } from "./request";
@@ -444,7 +444,7 @@ function PayForm({ from }: { from: string }) {
             <FlowSteps at={phase.k === "done" || failedEntry ? 2 : phase.k === "review" ? 1 : 0} notSent={failedEntry?.state === "signed"} />
           </header>
           <Gate vault={vault} state={state} unlocked why={t("mw.pay.unlockWhy")}>
-            {unanswered.map((e) => <Unanswered key={e.id} e={e} onSend={() => void once(() => postAgain(e.id))} />)}
+            {unanswered.map((e) => <Unanswered key={e.id} e={e} name={nameOf(String(e.meta.to ?? ""))} onSend={() => void once(() => postAgain(e.id))} />)}
           </Gate>
           {open && phase.k !== "done" && <RequestCard o={open} onDrop={dropRequest} compact />}
           {noReserve && (
@@ -484,10 +484,11 @@ function PayForm({ from }: { from: string }) {
                   {!over && <div><dt>{t("mw.p2.pay.after")}</dt><dd><Amt raw={d.onChain - debtAfter!} denom={d.denom} /></dd></div>}
                 </dl>
                 {d.denom !== "erg" && <Callout tone="info">{t("mw.dn.payNote", { sym: denomSymbol(d.denom) })}</Callout>}
-                <p className="pw-help">{t("mw.pay.cumulative")}</p>
-                {d.onChain > 0n ? (
-                  <p className="pw-help">{t("mw.pay.cov", { reserve: amtText(d.onChain, d.denom), debt: amtText(debtAfter!, d.denom), pct: cov !== null ? int(Math.floor(cov)) : "—" })}</p>
-                ) : null}
+                <details className="pw-small">
+                  <summary>{t("mw.p3.details")}</summary>
+                  <p className="pw-help">{t("mw.pay.cumulative")}</p>
+                  {d.onChain > 0n && <p className="pw-help">{t("mw.pay.cov", { reserve: amtText(d.onChain, d.denom), debt: amtText(debtAfter!, d.denom), pct: cov !== null ? int(Math.floor(cov)) : "—" })}</p>}
+                </details>
                 {over ? (
                   <Callout tone="alarm" title={t("mw.pay.overT")}>
                     <p>{d.proven
@@ -567,7 +568,7 @@ function PayForm({ from }: { from: string }) {
         </div>
         <aside className="pw-flow-s">
           {reserve && (
-            <section>
+            <section className={phase.k === "review" || phase.k === "done" ? "pw-wide" : undefined}>
               <h2>{t("mw.pay.reserveT")}</h2>
               <dl className="pw-lines">
                 <div><dt>{t("mw.res.collateral")}</dt><dd><Amt raw={reserve.collateral} denom={denom} /></dd></div>
@@ -599,14 +600,14 @@ function PayForm({ from }: { from: string }) {
 
 /** A payment signed in this browser that has no answer yet. The pair is watched meanwhile: once the tracker shows
  *  exactly it, it is marked recorded and this line goes. Sending it again sends the same bytes (postAgain). */
-function Unanswered({ e, onSend }: { e: JournalEntry; onSend: () => void }) {
+function Unanswered({ e, name, onSend }: { e: JournalEntry; name: string | null; onSend: () => void }) {
   const t = useT();
   const { vault } = useMw();
   useNoteTracking(vault, e);
   const never = e.sendAttempts === 0;
   return (
     <Callout tone="policy" title={t("mw.p2.pay.openT")}>
-      <p><b><Amt raw={amountOf(e)} denom={entryDenom(e)} /></b> · <span className="mono">{short(addressOf(String(e.meta.to ?? "")), 6, 4)}</span></p>
+      <p><b><Amt raw={amountOf(e)} denom={entryDenom(e)} /></b> · {name ?? <span className="mono">{personLabel(String(e.meta.to ?? ""))}</span>}</p>
       <p>{t(never ? "mw.p2.pay.openNew" : "mw.p2.pay.openB")}</p>
       <div className="mw-actions">
         <Key onClick={onSend}>{t(never ? "mw.p2.pay.sendIt" : "mw.p2.pay.resend")}</Key>

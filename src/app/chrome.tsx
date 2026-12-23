@@ -1,23 +1,19 @@
-// Shell chrome: the top bar (the mark, four places, a small block pill and one compact control for search, theme and
-// language), the menu sheet (every page, on narrow screens), the phone tab bar (the same four places), the banner, the
-// live tape and the footer.
+// Shell chrome: the top bar (the mark, the wallet, help, the theme and the language), the phone tab bar (the same two
+// places), the banner, the sandbox's live tape and the footer, whose «How it works» opens everything else (/about).
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { BrandMark, Skyline } from "@/ui/components/Town";
 import { Icon, type IconName } from "@/ui/components/Icon";
 import { Chip, Lamp, Seg } from "@/ui/components/primitives";
-import { Sheet } from "@/ui/components/Sheet";
 import { flash, usePulseClass } from "@/ui/hooks";
 import { useLight } from "@/ui/motion";
 import { int, short } from "@/ui/engine/money";
-import { REPOS } from "@/content/repos";
-import { openCommandBar, openHelp } from "./commands";
+import { openCommandBar } from "./commands";
 import { useHeight } from "./height";
 import { useLang, useT } from "./lang";
 import { usePendingPath } from "./motion";
 import { pulse, usePulse, type Pulse } from "./pulse";
-import { linkOf, NAV, preload, ROUTES } from "./routes";
-import type { FeatureRoute } from "./types";
+import { preload, ROUTES } from "./routes";
 import { useTheme } from "./theme";
 
 const NAV_ICON: Record<string, IconName> = { home: "story", play: "play", wallet: "wallet", network: "network", tracker: "tracker", learn: "learn" };
@@ -75,34 +71,38 @@ export function LangSeg({ className }: { className?: string }) {
 const isMainnetWallet = (p: string) => /^\/wallet\/mainnet(\/|$)/.test(p);
 const isSandboxWallet = (p: string) => (p === "/wallet" || p.startsWith("/wallet/")) && !isMainnetWallet(p);
 
-/** The four places of the site. Home is the mark; the tracker pages belong to Network (they share its sub-nav); the
- *  sandbox wallet belongs to Sandbox. */
+/** The sandbox: /play and the play-money wallet. */
+const isSandbox = (p: string) => p === "/play" || p.startsWith("/play/") || isSandboxWallet(p);
+
+/** The two places of the site. Home is the mark; everything else (sandbox, network, tracker, learning) is one list,
+ *  /about, linked from the footer and from Help. */
 export const PLACES: { id: string; to: string; key: string; icon: IconName; match: (p: string) => boolean }[] = [
-  { id: "play", to: "/play", key: "nav.play", icon: "play", match: (p) => p === "/play" || p.startsWith("/play/") || isSandboxWallet(p) },
   { id: "wallet", to: "/wallet/mainnet", key: "nav.wallet", icon: "wallet", match: isMainnetWallet },
-  { id: "network", to: "/network", key: "nav.network", icon: "network", match: (p) => /^\/(network|tracker)(\/|$)/.test(p) },
-  { id: "learn", to: "/learn", key: "nav.learn", icon: "learn", match: (p) => p === "/learn" || p.startsWith("/learn/") },
+  { id: "help", to: "/help", key: "nav.help", icon: "info", match: (p) => /^\/help(\/|$)/.test(p) },
 ];
 
-/** The place a page belongs to (the lit entry of the top bar, the tab bar and the menu), or null (home, the kit). */
+/** The place a page belongs to (the lit entry of the top bar and the tab bar), or null. */
 export const placeOf = (pathname: string): string | null => PLACES.find((x) => x.match(pathname))?.id ?? null;
 
-/** The Ergo block pill shows everywhere but the sandbox (/play and the play-money wallet): there the town counts its own
- *  blocks («T-01 · block 60»), and a second, unrelated block number on the same screen reads as a contradiction. */
-export const heightShown = (pathname: string): boolean => placeOf(pathname) !== "play";
+/** The pages a person needs to pay and be paid: no block number, no search box there (⌘K still opens it). */
+const isPlain = (p: string) => p === "/" || p === "/about" || placeOf(p) !== null;
+
+/** The Ergo block pill shows on the pages about the chain and the protocol. Not on the plain pages, and not in the
+ *  sandbox: there the town counts its own blocks, and a second, unrelated number reads as a contradiction. */
+export const heightShown = (pathname: string): boolean => !isPlain(pathname) && !isSandbox(pathname);
 const warm = (id: string) => { const r = ROUTES.find((x) => x.id === id); if (r) preload(r); };
 
-/** One compact control: search (⌘K), the theme (one press switches) and the language. */
-export function QuickControls() {
+/** One compact control: search on the deeper pages (⌘K everywhere), the theme (one press switches) and the language. */
+export function QuickControls({ search }: { search: boolean }) {
   const t = useT();
   const { theme, setTheme } = useTheme();
   const { lang, setLang } = useLang();
   const night = theme === "night";
   return (
     <div className="qc" role="group" aria-label={t("app.qc.aria")}>
-      <button type="button" className="qc-b qc-search" onClick={() => openCommandBar()} aria-label={t("app.cmd.aria")} title={t("app.cmd.aria")}>
+      {search && <button type="button" className="qc-b qc-search" onClick={() => openCommandBar()} aria-label={t("app.cmd.aria")} title={t("app.cmd.aria")}>
         <Icon name="search" size={16} /><span className="kbd">{MOD} K</span>
-      </button>
+      </button>}
       <button type="button" className="qc-b" onClick={() => setTheme(night ? "cotton" : "night")} aria-label={t(night ? "app.qc.toLight" : "app.qc.toDark")} title={t(night ? "app.qc.toLight" : "app.qc.toDark")}>
         <Icon name={night ? "moon" : "sun"} size={16} />
       </button>
@@ -113,14 +113,6 @@ export function QuickControls() {
   );
 }
 
-/** A menu entry is lit on its own pages, as the top bar: the wallet (its link opens the mainnet key) only on the
- *  mainnet wallet, and the sandbox wallet lights Sandbox. */
-const menuOn = (r: FeatureRoute, pathname: string, isActive: boolean): boolean => {
-  if (r.id === "wallet") return isMainnetWallet(pathname);
-  if (r.id === "play") return isActive || isSandboxWallet(pathname);
-  return isActive;
-};
-
 /** The lit place: the page shown, or the one a switch is loading (the plate moves at once, src/app/motion.ts). */
 function useLitPath(): string {
   const { pathname } = useLocation();
@@ -129,12 +121,10 @@ function useLitPath(): string {
 
 export function Nav() {
   const t = useT();
-  const [menu, setMenu] = useState(false);
   const loc = useLocation();
   const lit = useLitPath();
   const links = useRef<HTMLElement>(null);
   useLight(links);
-  useEffect(() => setMenu(false), [loc.pathname]);
   return (
     <header className="nav">
       <div className="container">
@@ -157,33 +147,14 @@ export function Nav() {
         </nav>
         <div className="nav-right">
           <HeightChip away={!heightShown(lit)} />
-          <QuickControls />
-          <button type="button" className="key sm quiet icon-only menu-k" onClick={() => setMenu(true)} aria-label={t("app.menu")} aria-expanded={menu}><Icon name="menu" /></button>
+          <QuickControls search={!isPlain(lit)} />
         </div>
       </div>
-      <Sheet open={menu} onClose={() => setMenu(false)} title={<span className="cluster menu-brand" style={{ "--gap": "10px" } as CSSProperties}><BrandMark pulse={false} size={26} />Basis</span>} ariaLabel={t("app.menu")} width={380}>
-        <nav className="menu-links" aria-label={t("nav.primary")}>
-          {NAV.map((r) => (
-            <NavLink key={r.id} to={linkOf(r)} end={r.path === "/"} className={({ isActive }) => (menuOn(r, loc.pathname, isActive) ? "on" : undefined)}>
-              <Icon name={iconOf(r.id, r.nav?.icon)} />{t(r.nav!.labelKey)}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="menu-row">
-          {heightShown(loc.pathname) && <HeightChip />}
-          <ThemeSeg />
-          <LangSeg />
-        </div>
-        <div className="menu-row">
-          <button type="button" className="key sm" onClick={() => { setMenu(false); openCommandBar(); }}><Icon name="search" size={16} />{t("app.cmd.aria")}</button>
-          <button type="button" className="key sm quiet" onClick={() => { setMenu(false); openHelp(); }}><Icon name="keyboard" size={16} />{t("app.footer.keys")}</button>
-        </div>
-      </Sheet>
     </header>
   );
 }
 
-/** Phone tab bar: the same four places as the top bar. */
+/** Phone tab bar: the same two places as the top bar. */
 export function TabBar() {
   const t = useT();
   const { pathname } = useLocation();
@@ -217,8 +188,10 @@ function closeBanner(): void {
  *  keeps its own warnings before anything is signed. */
 export function Banner() {
   const t = useT();
+  const { pathname } = useLocation();
   const [hidden, setHidden] = useState(bannerClosed);
-  if (hidden) return null;
+  // the front page says it itself, beside its keys
+  if (hidden || pathname === "/") return null;
   return (
     <div className="banner" role="note">
       <div className="container">
@@ -232,9 +205,9 @@ export function Banner() {
   );
 }
 
-/** Routes without the tape: on the mainnet wallet (real ERG) a «ПЕСОЧНИЦА · ЛЕНТА — Ждём следующую фиксацию» bar under
- *  the key reads as if that key were a play key, and nothing on the tape is about that page. */
-export const tapeHidden = (pathname: string): boolean => /^\/wallet\/mainnet(\/|$)/.test(pathname);
+/** The tape carries the sandbox's play payments, so it shows on the sandbox pages only: anywhere else, and most of all
+ *  under a key that holds real ERG, it reads as that page's own. */
+export const tapeHidden = (pathname: string): boolean => !isSandbox(pathname);
 
 /** Desktop live tape above the footer: the last commitments on the pulse bus and the Ergo height. */
 export function LiveTape() {
@@ -265,6 +238,7 @@ export function LiveTape() {
   );
 }
 
+/** One line of who made this and four links. Everything that is not the wallet is behind «How it works». */
 export function Footer() {
   const t = useT();
   return (
@@ -272,30 +246,14 @@ export function Footer() {
       <Skyline className="foot-town" seed={11} height={110} span={1800} />
       <div className="container">
         <div className="f-brand">
-          <span className="cluster" style={{ "--gap": "10px" } as CSSProperties}><BrandMark pulse={false} size={24} /><b className="f-word">Basis</b><span className="f-unoff">{t("app.footer.unofficial")}</span></span>
+          <span className="cluster" style={{ "--gap": "10px" } as CSSProperties}><BrandMark pulse={false} size={24} /><b className="f-word">Basis</b></span>
           <span>{t("app.footer.line")}</span>
-          <span>{t("app.footer.prelaunch")}</span>
         </div>
-        <nav aria-label={t("app.footer.sources")}>
-          <div className="f-col">
-            <span className="label">{t("app.footer.sources")}</span>
-            <a href={REPOS.reference.url} target="_blank" rel="noreferrer"><Icon name="github" size={15} />{t("app.footer.code")} <span className="mono">github.com/{REPOS.reference.name}</span></a>
-            <a href="https://t.me/chaincashtalks" target="_blank" rel="noreferrer"><Icon name="chat" size={15} />{t("app.footer.chat")} <span className="mono">t.me/chaincashtalks</span></a>
-            <a href="https://ergoscan.me" target="_blank" rel="noreferrer"><Icon name="ext" size={15} />{t("app.footer.explorer")} <span className="mono">ergoscan.me</span></a>
-          </div>
-          <div className="f-col">
-            <span className="label">{t("app.footer.ours")}</span>
-            {/* short words (the address is the link's title), so the three columns still fit beside the brand at 1280 px */}
-            <a href={REPOS.app.url} target="_blank" rel="noreferrer" title={`github.com/${REPOS.app.name}`}><Icon name="github" size={15} />{t("app.footer.app")}</a>
-            <a href={REPOS.tracker.url} target="_blank" rel="noreferrer" title={`github.com/${REPOS.tracker.name}`}><Icon name="github" size={15} />{t("app.footer.tracker")}</a>
-            <Link to="/learn/circle" title={t("app.footer.circleTitle")}><Icon name="you" size={15} />{t("app.footer.circle")}</Link>
-          </div>
-          <div className="f-col">
-            <span className="label">Basis</span>
-            <Link to="/learn/developers">{t("app.footer.dev")}</Link>
-            <Link to="/kit">{t("app.footer.kit")}</Link>
-            <button type="button" className="textlink" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", color: "var(--ink-2)" }} onClick={() => openHelp()}>{t("app.footer.keys")}</button>
-          </div>
+        <nav aria-label={t("app.footer.aria")}>
+          <Link to="/about">{t("nav.about")}</Link>
+          <Link to="/help">{t("nav.help")}</Link>
+          <a href="https://t.me/chaincashtalks" target="_blank" rel="noreferrer">{t("app.footer.chat")}</a>
+          <a href="https://ergoscan.me" target="_blank" rel="noreferrer">ErgoScan</a>
         </nav>
       </div>
     </footer>
